@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mandhi Space — Admin Dashboard</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0d1f18;
+      color: #fff;
+      margin: 0;
+      padding: 24px;
+    }
+    h1 { color: #f6d365; margin-bottom: 4px; }
+    .sub { color: #a8cbb8; font-size: 13px; margin-bottom: 20px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      max-width: 900px;
+    }
+    .card {
+      background: #102a20;
+      border: 1px solid #2b5944;
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .label { font-size: 12px; color: #a8cbb8; margin-bottom: 6px; }
+    .val { font-size: 28px; font-weight: 800; color: #f6d365; }
+  </style>
+</head>
+<body>
+  <h1>📊 Mandhi Space — Admin Dashboard</h1>
+  <p class="sub">Live statistics (auto-refreshes every 3 seconds)</p>
+  <div class="grid">
+    <div class="card"><div class="label">🟢 Active Players Now</div><div class="val" id="activePlayers">0</div></div>
+    <div class="card"><div class="label">🍽️ Inside Emaarat Shop</div><div class="val" id="inShopPlayers">0</div></div>
+    <div class="card"><div class="label">👀 Total Visits (Reach)</div><div class="val" id="totalVisits">0</div></div>
+    <div class="card"><div class="label">🧾 Total Orders Placed</div><div class="val" id="totalOrdersPlaced">0</div></div>
+    <div class="card"><div class="label">👤 Guest Accounts</div><div class="val" id="guestUsersCount">0</div></div>
+    <div class="card"><div class="label">📧 Registered Accounts</div><div class="val" id="registeredUsersCount">0</div></div>
+  </div>
+  <script>
+    async function refresh() {
+      try {
+        const res = await fetch('/api/admin/stats');
+        const d = await res.json();
+        Object.keys(d).forEach((k) => {
+          const el = document.getElementById(k);
+          if (el) el.textContent = d[k];
+        });
+      } catch {}
+    }
+    refresh();
+    setInterval(refresh, 3000);
+  </script>
+</body>
+</html>

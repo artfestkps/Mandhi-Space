@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mandhi Space — Have a Mandhi with Friends</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="rotate-hint">
+    <div class="rotate-box">
+      <div class="rotate-icon">📱↻</div>
+      <p>Please rotate your phone to <strong>Landscape</strong> for the best experience!</p>
+      <button type="button" id="force-landscape-btn" class="primary-btn" style="margin-top:14px;width:auto;padding:10px 20px;">Switch to Landscape Fullscreen</button>
+    </div>
+  </div>
+
+  <div id="game-container"></div>
+  <div id="blink-overlay" class="hidden"></div>
+  <div id="alarm-overlay" class="hidden"></div>
+
+  <!-- Entry / Login Screen (Shown FIRST before Character Customizer) -->
+  <div id="login-screen" class="overlay">
+    <div class="where-card account-card" style="text-align:center;">
+      <h2 style="color:#f6d365;margin-bottom:4px;">🍛 Mandhi Space</h2>
+      <p class="subtitle">Have a Mandhi with Friends in Virtual Mandhi World</p>
+
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <button type="button" id="entry-guest-btn" class="primary-btn">👤 Play as Guest (Auto-Saves)</button>
+        <button type="button" id="entry-google-btn" class="secondary-btn" style="margin-top:0;">🌐 Continue with Google</button>
+      </div>
+
+      <div style="font-size:11px;color:#8ab09d;margin:8px 0;">— or sign in with Email —</div>
+
+      <div class="form-group" style="text-align:left;margin-bottom:8px;">
+        <input id="entry-email" type="email" placeholder="Email address" />
+      </div>
+      <div class="form-group" style="text-align:left;margin-bottom:8px;">
+        <input id="entry-password" type="password" placeholder="Password (min 4 chars)" />
+      </div>
+      <div id="entry-error" class="auth-error hidden"></div>
+      <div class="btn-group" style="margin-top:6px;">
+        <button type="button" id="entry-login-btn" class="secondary-btn" style="margin-top:0;border-color:#f6d365;color:#f6d365;">Sign In</button>
+        <button type="button" id="entry-register-btn" class="secondary-btn" style="margin-top:0;">Create Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live 3D Character Customizer Modal -->
+  <div id="onboarding-screen" class="overlay hidden">
+    <div class="customizer-card">
+      <div class="customizer-left">
+        <div id="preview-container"></div>
+        <div class="preview-rotate-btns">
+          <button type="button" id="rot-left-btn" class="rot-btn">↺</button>
+          <button type="button" id="rot-right-btn" class="rot-btn">↻</button>
+        </div>
+        <button id="start-game-btn" class="primary-btn">Join Cherpulassery →</button>
+      </div>
+
+      <div class="customizer-right">
+        <h2>Customize Character</h2>
+        <div class="form-group">
+          <label for="nickname-input">Nickname</label>
+          <input id="nickname-input" type="text" maxlength="16" placeholder="Enter your name..." value="" required />
+        </div>
+
+        <div class="form-group">
+          <label>Gender</label>
+          <div class="btn-group" id="gender-group">
+            <button type="button" class="choice-btn active" data-gender="male">Male</button>
+            <button type="button" class="choice-btn" data-gender="female">Female</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Skin Tone</label>
+          <div class="swatch-row" id="skin-swatches"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Hair Style</label>
+          <div class="pill-wrap" id="hair-styles"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Outfit</label>
+          <div class="pill-wrap" id="outfit-pills"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="badge" id="location-badge">📍 Cherpulassery</div>
+      <div class="badge" id="user-label-badge">👤 Guest</div>
+      <div class="badge balance-badge" id="balance-badge">💰 ₹10,000</div>
+    </div>
+
+    <div class="hud-top-right">
+      <button id="sound-btn" class="action-pill" style="background: #173a2c; color: #f6d365; border:1px solid #f6d365; margin-right: 6px;">🔊 Sound On</button>
+      <button id="mic-btn" class="action-pill" style="background: #2c3e50; color: #fff; margin-right: 6px;">🔇 Mic Off</button>
+      <button id="invite-btn" class="action-pill" style="background: #2ecc71; color: #091a13; margin-right: 6px;">🔗 Invite Friends</button>
+      <button id="settings-btn" class="action-pill" style="background: #173a2c; color: #fff; border: 1px solid #2b5944;">⚙️ Settings</button>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="overlay hidden">
+      <div class="where-card account-card">
+        <div class="menu-header">
+          <div>
+            <h3>⚙️ Settings</h3>
+            <p class="subtitle" id="settings-account-label">Signed in as Guest</p>
+          </div>
+          <button type="button" id="close-settings-btn" class="rot-btn" style="flex:0;padding:4px 10px;">✕</button>
+        </div>
+        <div class="dest-list">
+          <button type="button" id="settings-change-char-btn" class="dest-btn available">
+            <span>👕 Change Character & Name</span>
+            <span class="tag-open">Edit</span>
+          </button>
+          <button type="button" id="settings-change-login-btn" class="dest-btn available">
+            <span>🔐 Change Login / Account</span>
+            <span class="tag-open">Open</span>
+          </button>
+          <button type="button" id="settings-history-btn" class="dest-btn available">
+            <span>💰 Coin &amp; Spending History</span>
+            <span class="tag-open">View</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Coin & Spending History Modal -->
+    <div id="history-modal" class="overlay hidden">
+      <div class="where-card account-card">
+        <div class="menu-header">
+          <div>
+            <h3>💰 Coin &amp; Spending History</h3>
+            <p class="subtitle">Total Spent: <strong id="total-spent-label" style="color:#f6d365;">₹0</strong></p>
+          </div>
+          <button type="button" id="close-history-btn" class="rot-btn" style="flex:0;padding:4px 10px;">✕</button>
+        </div>
+        <div id="coin-history-list" class="history-list">
+          <div class="cart-empty">No spending history yet</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Account & Order History Modal -->
+    <div id="account-modal" class="overlay hidden">
+      <div class="where-card account-card">
+        <div class="menu-header">
+          <div>
+            <h3>👤 Account & History</h3>
+            <p class="subtitle" id="account-status-text">Playing as Guest — Sign in to save ₹ balance & history</p>
+          </div>
+          <button type="button" id="close-account-btn" class="rot-btn" style="flex:0;padding:4px 10px;">✕</button>
+        </div>
+
+        <div id="auth-form-area">
+          <div class="form-group" style="margin-bottom:8px;">
+            <label for="auth-email">Email</label>
+            <input id="auth-email" type="email" placeholder="you@example.com" />
+          </div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" type="password" placeholder="Min 4 characters" />
+          </div>
+          <div id="auth-error" class="auth-error hidden"></div>
+          <div class="btn-group" style="margin-top:8px;">
+            <button type="button" id="login-btn" class="primary-btn">Sign In</button>
+            <button type="button" id="register-btn" class="secondary-btn" style="margin-top:0;">Create Account</button>
+          </div>
+          <button type="button" id="google-signin-note-btn" class="secondary-btn" style="font-size:12px;">
+            🌐 Continue with Google (Add Client ID to enable)
+          </button>
+        </div>
+
+        <div id="account-signed-in-area" class="hidden">
+          <div class="history-title">🧾 Recent Orders & Penalties</div>
+          <div id="order-history-list" class="history-list">
+            <div class="cart-empty">No orders yet</div>
+          </div>
+          <button type="button" id="logout-btn" class="secondary-btn">Sign Out (Back to Guest)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Where To? Destination Modal -->
+    <div id="where-to-modal" class="overlay hidden">
+      <div class="where-card">
+        <h3>🚗 Where to?</h3>
+        <p class="subtitle">Select a Mandi spot in Cherpulassery</p>
+        <div class="dest-list">
+          <button class="dest-btn available" id="dest-emaarat">
+            <span>🍛 Emaarat Yemeni Mandhi</span>
+            <span class="tag-open">Open</span>
+          </button>
+          <button class="dest-btn disabled" disabled>
+            <span>🍖 Nahari Mandhi</span>
+            <span class="tag-soon">Coming Soon</span>
+          </button>
+          <button class="dest-btn disabled" disabled>
+            <span>🕌 Arabian Majlis</span>
+            <span class="tag-soon">Coming Soon</span>
+          </button>
+        </div>
+        <button id="close-where-btn" class="secondary-btn">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Car Ride Zoom-Out Banner -->
+    <div id="car-ride-banner" class="hidden">
+      🚗 Driving to <strong>Emaarat Yemeni Mandhi</strong> — <span id="ride-countdown">5s</span>
+    </div>
+
+    <!-- Dining Status Banner (Cooking / Eating / Chest Winner / Alarm) -->
+    <div id="status-banner" class="hidden"></div>
+
+    <!-- Grab the Chest Piece Race Button -->
+    <button id="grab-chest-btn" class="chest-btn hidden">🍗 Grab the Chest Piece!</button>
+
+    <!-- Place Order Button (shown after waiter brings plates) -->
+    <button id="open-menu-btn" class="eat-btn hidden" style="border-color:#f6d365;background:#5c2c16;">📋 Place Order</button>
+
+    <!-- Eat Button -->
+    <button id="eat-btn" class="eat-btn hidden">🍽️ Eat Mandi (10s)</button>
+
+    <!-- Emaarat Yemeni Mandi Menu Modal -->
+    <div id="menu-modal" class="overlay hidden">
+      <div class="menu-card">
+        <div class="menu-header">
+          <div>
+            <h3>🍛 Emaarat Yemeni Mandi — Menu</h3>
+            <p class="subtitle">Unlimited Rice Available for Dine-In • Cherpulassery</p>
+          </div>
+          <button type="button" id="close-menu-btn" class="rot-btn" style="flex:0;padding:4px 10px;">✕</button>
+        </div>
+        <div class="menu-layout">
+          <div id="menu-categories" class="menu-body"></div>
+          <div class="cart-panel">
+            <div class="cart-panel-title">🧾 Your Order</div>
+            <div id="cart-items-list" class="cart-items-list">
+              <div class="cart-empty">Tap items to add them here</div>
+            </div>
+            <div class="cart-panel-footer">
+              <div class="cart-total-row">
+                <span id="cart-summary">0 items</span>
+                <strong id="cart-total">₹0</strong>
+              </div>
+              <button type="button" id="place-order-btn" class="primary-btn">Place Order →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Payment Counter Modal -->
+    <div id="payment-modal" class="overlay hidden">
+      <div class="where-card payment-card">
+        <h3>💳 Payment Counter</h3>
+        <p class="subtitle">Total Table Bill: <strong id="pay-bill-amount" style="color:#f6d365;">₹0</strong></p>
+        <div class="dest-list">
+          <button type="button" class="dest-btn available" id="pay-split-btn">
+            <span>👥 Split the Bill</span>
+            <span class="tag-open" id="split-preview">Equal</span>
+          </button>
+          <button type="button" class="dest-btn available" id="pay-alone-btn">
+            <span>🧍 Pay Alone</span>
+            <span class="tag-open">Full Bill</span>
+          </button>
+          <button type="button" class="dest-btn available" id="pay-spin-btn">
+            <span>🎡 Spin the Wheel</span>
+            <span class="tag-soon">Winner Pays!</span>
+          </button>
+        </div>
+        <div id="spin-wheel-area" class="hidden">
+          <canvas id="spin-canvas" width="220" height="220"></canvas>
+          <div id="spin-result"></div>
+        </div>
+        <button type="button" id="close-pay-btn" class="secondary-btn">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Controls: Left Joystick + Right Jump/Run/Interact -->
+    <div id="touch-controls">
+      <div id="joystick-zone">
+        <div id="joystick-base">
+          <div id="joystick-stick"></div>
+        </div>
+      </div>
+      <div id="action-buttons">
+        <button id="enter-car-btn" class="big-action-btn hidden" style="background:linear-gradient(135deg,#f6d365,#e67e22);color:#102a20;border-color:#fff;">🚗 Enter Car</button>
+        <button id="run-btn" class="circle-btn">🏃 Run</button>
+        <button id="jump-btn" class="circle-btn">⬆️ Jump</button>
+        <button id="context-action-btn" class="big-action-btn hidden">Sit</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
