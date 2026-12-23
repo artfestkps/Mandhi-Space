@@ -66,7 +66,10 @@
       </div>
 
       <div class="customizer-right">
-        <h2>Customize Character</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h2>Customize Character</h2>
+          <button type="button" id="close-customizer-btn" class="rot-btn hidden" style="flex:0;padding:4px 10px;">✕</button>
+        </div>
         <div class="form-group">
           <label for="nickname-input">Nickname</label>
           <input id="nickname-input" type="text" maxlength="16" placeholder="Enter your name..." value="" required />
@@ -161,7 +164,7 @@
       <div class="where-card account-card">
         <div class="menu-header">
           <div>
-            <h3>👤 Account & History</h3>
+            <h3>👤 Account</h3>
             <p class="subtitle" id="account-status-text">Playing as Guest — Sign in to save ₹ balance & history</p>
           </div>
           <button type="button" id="close-account-btn" class="rot-btn" style="flex:0;padding:4px 10px;">✕</button>
@@ -181,16 +184,9 @@
             <button type="button" id="login-btn" class="primary-btn">Sign In</button>
             <button type="button" id="register-btn" class="secondary-btn" style="margin-top:0;">Create Account</button>
           </div>
-          <button type="button" id="google-signin-note-btn" class="secondary-btn" style="font-size:12px;">
-            🌐 Continue with Google (Add Client ID to enable)
-          </button>
         </div>
 
         <div id="account-signed-in-area" class="hidden">
-          <div class="history-title">🧾 Recent Orders & Penalties</div>
-          <div id="order-history-list" class="history-list">
-            <div class="cart-empty">No orders yet</div>
-          </div>
           <button type="button" id="logout-btn" class="secondary-btn">Sign Out (Back to Guest)</button>
         </div>
       </div>

@@ -778,10 +778,18 @@ html, body {
   position: absolute;
   bottom: 22px;
   right: 22px;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   gap: 10px;
   align-items: center;
+  justify-items: end;
   pointer-events: auto;
+}
+
+#enter-car-btn, #context-action-btn {
+  grid-column: 1 / -1;
+  order: -1;
+  box-shadow: 0 0 18px rgba(246, 211, 101, 0.75);
 }
 
 .circle-btn {

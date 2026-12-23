@@ -47,8 +47,7 @@ const authError = document.getElementById('auth-error');
 const loginBtn = document.getElementById('login-btn');
 const registerBtn = document.getElementById('register-btn');
 const logoutBtn = document.getElementById('logout-btn');
-const googleSigninNoteBtn = document.getElementById('google-signin-note-btn');
-const orderHistoryList = document.getElementById('order-history-list');
+const closeCustomizerBtn = document.getElementById('close-customizer-btn');
 const whereModal = document.getElementById('where-to-modal');
 const destEmaarat = document.getElementById('dest-emaarat');
 const closeWhereBtn = document.getElementById('close-where-btn');
@@ -771,18 +770,8 @@ let authToken = localStorage.getItem('mandi_auth_token') || null;
 let currentUser = null;
 
 function renderHistory(history = []) {
-  orderHistoryList.innerHTML = '';
-  if (!history.length) {
-    orderHistoryList.innerHTML = '<div class="cart-empty">No orders yet</div>';
-    return;
-  }
-  history.forEach((h) => {
-    const row = document.createElement('div');
-    row.className = 'history-row';
-    const isPen = h.mode === 'penalty_2x';
-    row.innerHTML = `<div><strong>${h.shop}</strong><div style="font-size:10px;color:#95a5a6;">${h.date} • ${isPen ? '2x Penalty' : h.mode}</div></div><strong style="color:${isPen ? '#ff7675' : '#2ecc71'};">-₹${h.amount}</strong>`;
-    orderHistoryList.appendChild(row);
-  });
+  // History is now shown in Settings -> Coin & Spending History
+  renderCoinHistory(history);
 }
 
 function applySignedInUser(user) {
@@ -960,14 +949,18 @@ settingsChangeLoginBtn.onclick = () => {
 settingsChangeCharBtn.onclick = () => {
   settingsModal.classList.add('hidden');
   hud.classList.add('hidden');
+  if (closeCustomizerBtn) closeCustomizerBtn.classList.remove('hidden');
+  startBtn.textContent = 'Save Character';
   onboarding.classList.remove('hidden');
   setTimeout(resizePreview, 40);
 };
+if (closeCustomizerBtn) {
+  closeCustomizerBtn.onclick = () => {
+    onboarding.classList.add('hidden');
+    hud.classList.remove('hidden');
+  };
+}
 closeAccountBtn.onclick = () => accountModal.classList.add('hidden');
-googleSigninNoteBtn.onclick = () => {
-  authError.textContent = 'Google Sign-In needs a Firebase/Google Client ID. Use Email/Password or Guest for now!';
-  authError.classList.remove('hidden');
-};
 
 async function handleAuth(endpoint) {
   authError.classList.add('hidden');
@@ -1450,19 +1443,23 @@ function syncRemoteVisibility() {
   });
 }
 
+let enteringShopLock = false;
 function enterEmaaratShop() {
+  if (inShop) return;
   inShop = true;
+  enteringShopLock = false;
   world.cityGroup.visible = false;
   world.interiorGroup.visible = true;
   scene.background = new THREE.Color(0x1c120d);
   scene.fog = null;
   playerMesh.position.set(0, 0, 9);
   locationBadge.textContent = '🍽️ Emaarat Yemeni Mandi';
-  enterCarBtn.textContent = '🚪 Exit Shop';
+  enterCarBtn.classList.add('hidden');
   syncRemoteVisibility();
   if (socket) socket.emit('player-move', { x: 0, y: 0, z: 9, rotY: 0, inShop: true });
 
   if (soundEnabled && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
     const msg = new SpeechSynthesisUtterance('Welcome to Emaarat Yemeni Mandi');
     msg.rate = 0.95;
     window.speechSynthesis.speak(msg);
@@ -1681,23 +1678,20 @@ function animate() {
       else { playerMesh.position.y = 0; velY = 0; }
     }
 
-    // Proximity check for Enter Car / Return to Town / Exit Shop
-    if (!isDriving) {
-      if (inShop) {
-        enterCarBtn.classList.remove('hidden');
-      } else {
-        const distToCar = Math.hypot(
-          world.car.position.x - playerMesh.position.x,
-          world.car.position.z - playerMesh.position.z
-        );
-        enterCarBtn.classList.toggle('hidden', distToCar > 3.8);
-      }
+    // Proximity check for Enter Car / Return to Town (never shown inside shop)
+    if (!isDriving && !inShop) {
+      const distToCar = Math.hypot(
+        world.car.position.x - playerMesh.position.x,
+        world.car.position.z - playerMesh.position.z
+      );
+      enterCarBtn.classList.toggle('hidden', distToCar > 3.8);
     } else {
       enterCarBtn.classList.add('hidden');
     }
 
-    // Walk through open shop entrance door
-    if (!inShop && playerMesh.position.x > 6.8 && Math.abs(playerMesh.position.z + 120) < 2.4) {
+    // Walk through open shop entrance door (guarded so it only fires once)
+    if (!inShop && !enteringShopLock && playerMesh.position.x > 6.8 && Math.abs(playerMesh.position.z + 120) < 2.4) {
+      enteringShopLock = true;
       if (socket) socket.emit('try-enter-shop');
       else enterEmaaratShop();
     }
