@@ -1793,12 +1793,19 @@ function animate() {
       }
     }
 
-    const camDist = 6.5;
+    const camDist = inShop ? 5.0 : 6.5;
+    let camTargetX = playerMesh.position.x + Math.sin(camYaw) * camDist;
+    let camTargetZ = playerMesh.position.z + Math.cos(camYaw) * camDist;
+    if (inShop) {
+      // Keep camera inside the shop walls so it never clips behind a wall
+      camTargetX = Math.max(-11.8, Math.min(11.8, camTargetX));
+      camTargetZ = Math.max(-9.8, Math.min(9.8, camTargetZ));
+    }
     camera.position.lerp(
       new THREE.Vector3(
-        playerMesh.position.x + Math.sin(camYaw) * camDist,
-        playerMesh.position.y + 3.6,
-        playerMesh.position.z + Math.cos(camYaw) * camDist
+        camTargetX,
+        playerMesh.position.y + (inShop ? 3.2 : 3.6),
+        camTargetZ
       ),
       0.15
     );
