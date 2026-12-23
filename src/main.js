@@ -221,6 +221,8 @@ let balance = 10000;
 let currentTableId = null;
 let lastTableDinerCount = 1;
 let unpaidBill = 0;
+let payingUserId = null;
+let payingUserName = null;
 let tableOrderStatus = 'idle'; // idle | cooking | served | paid
 let cart = [];
 let cookingInterval = null;
@@ -641,6 +643,7 @@ function startHangoutTimer() {
     if (left <= 0) {
       clearInterval(hangoutInterval);
       hangoutInterval = null;
+      if (unpaidBill > 0) triggerDineAndDashPenalty();
     } else if (isSeated && tableOrderStatus === 'served') {
       showStatus(`💬 Hangout time: ${m}:${s} — Pay ₹${unpaidBill} at counter before leaving!`);
     }
@@ -649,6 +652,11 @@ function startHangoutTimer() {
 
 // --- Payment Counter & Spin Wheel ---
 function openPaymentModal() {
+  if (payingUserId && socket && payingUserId !== socket.id) {
+    showStatus(`💳 ${payingUserName} went to pay, please wait...`, 3000);
+    return;
+  }
+  if (socket) socket.emit('start-paying', { tableId: currentTableId ?? 0 });
   payBillAmount.textContent = `₹${unpaidBill}`;
   const isGroup = lastTableDinerCount >= 2;
   paySplitBtn.classList.toggle('hidden', !isGroup);
@@ -661,7 +669,10 @@ function openPaymentModal() {
   paymentModal.classList.remove('hidden');
 }
 
-closePayBtn.onclick = () => paymentModal.classList.add('hidden');
+closePayBtn.onclick = () => {
+  paymentModal.classList.add('hidden');
+  if (socket) socket.emit('cancel-paying', { tableId: currentTableId ?? 0 });
+};
 paySplitBtn.onclick = () => {
   paymentModal.classList.add('hidden');
   if (socket) socket.emit('pay-bill', { tableId: currentTableId ?? 0, mode: 'split' });
@@ -1196,9 +1207,38 @@ if (socket) {
   });
   socket.on('food-served', (d) => onFoodServed(d));
   socket.on('chest-piece-won', (d) => onChestPieceWon(d));
+  socket.on('paying-status', ({ payingUserId: pId, payingUserName: pName }) => {
+    payingUserId = pId;
+    payingUserName = pName;
+    if (pId && pId !== socket.id) {
+      paymentModal.classList.add('hidden');
+      showStatus(`💳 ${pName} went to pay, please wait...`, 3500);
+    } else if (!pId && unpaidBill > 0) {
+      showStatus(`💳 Payment cancelled — anyone can pay now!`, 3000);
+    }
+  });
+  socket.on('paying-locked', ({ payingUserName: pName }) => {
+    paymentModal.classList.add('hidden');
+    showStatus(`💳 ${pName} is already paying, please wait...`, 3000);
+  });
+  socket.on('group-penalty', ({ penalty }) => {
+    if (unpaidBill > 0) {
+      balance = Math.max(0, balance - penalty);
+      updateBalanceUI();
+      saveHistoryEntry(penalty, 'penalty_2x');
+      unpaidBill = 0;
+      tableOrderStatus = 'paid';
+      playAlarmSiren();
+      alarmOverlay.classList.remove('hidden');
+      showStatus(`🚨 ALARM! Last person left without paying — 2x Penalty ₹${penalty} deducted!`, 4500);
+      setTimeout(() => alarmOverlay.classList.add('hidden'), 1800);
+    }
+  });
   socket.on('bill-paid', (d) => onBillPaid(d));
   socket.on('table-paid', ({ tableId, bill, payerName }) => {
     unpaidBill = 0;
+    payingUserId = null;
+    payingUserName = null;
     tableOrderStatus = 'paid';
     paymentModal.classList.add('hidden');
     if (hangoutInterval) { clearInterval(hangoutInterval); hangoutInterval = null; }
@@ -1467,8 +1507,11 @@ function enterEmaaratShop() {
 }
 
 function exitShopToOutside() {
-  if (unpaidBill > 0) {
+  if (!socket && unpaidBill > 0) {
     triggerDineAndDashPenalty();
+  }
+  if (socket && payingUserId === socket.id) {
+    socket.emit('cancel-paying', { tableId: currentTableId ?? 0 });
   }
   grabChestBtn.classList.add('hidden');
   openMenuBtn.classList.add('hidden');
@@ -1716,9 +1759,15 @@ function animate() {
       const nearWash = Math.hypot(8.5 - playerMesh.position.x, 8.5 - playerMesh.position.z) < 2.4;
       const nearSeat = world.seats.some((s) => Math.hypot(s.x - playerMesh.position.x, s.z - playerMesh.position.z) < 2.2);
       if (nearPay && unpaidBill > 0) {
-        contextBtn.dataset.mode = 'pay';
-        contextBtn.textContent = `💳 Pay ₹${unpaidBill}`;
-        contextBtn.classList.remove('hidden');
+        if (payingUserId && socket && payingUserId !== socket.id) {
+          contextBtn.dataset.mode = 'locked';
+          contextBtn.textContent = `⏳ ${payingUserName} Paying...`;
+          contextBtn.classList.remove('hidden');
+        } else {
+          contextBtn.dataset.mode = 'pay';
+          contextBtn.textContent = `💳 Pay ₹${unpaidBill}`;
+          contextBtn.classList.remove('hidden');
+        }
       } else if (nearWash) {
         contextBtn.dataset.mode = 'wash';
         contextBtn.textContent = '🧼 Wash Hands';

@@ -150,6 +150,8 @@ function getTableState(roomId, tableId) {
       status: 'idle', // idle | cooking | served | paid
       chestWinnerId: null,
       chestWinnerName: null,
+      payingUserId: null,
+      payingUserName: null,
       timerHandle: null
     });
   }
@@ -217,10 +219,29 @@ io.on('connection', (socket) => {
 
   socket.on('player-move', (data) => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
-    const p = rooms.get(currentRoom).get(socket.id);
+    const roomPlayers = rooms.get(currentRoom);
+    const p = roomPlayers.get(socket.id);
     if (!p) return;
+    const wasInShop = p.inShop;
     Object.assign(p, data);
     socket.to(currentRoom).emit('player-moved', { id: socket.id, ...data });
+
+    // Check if the LAST person exited the shop while a table bill is still unpaid
+    if (wasInShop && data.inShop === false) {
+      const anyLeftInShop = Array.from(roomPlayers.values()).some((pl) => pl.inShop);
+      if (!anyLeftInShop && roomTables.has(currentRoom)) {
+        roomTables.get(currentRoom).forEach((t, tId) => {
+          if (t.totalBill > 0 && t.status !== 'paid') {
+            const penalty = t.totalBill * 2;
+            t.status = 'paid';
+            t.totalBill = 0;
+            t.payingUserId = null;
+            t.payingUserName = null;
+            io.to(currentRoom).emit('group-penalty', { tableId: tId, penalty });
+          }
+        });
+      }
+    }
   });
 
   socket.on('start-car-ride', () => {
@@ -286,6 +307,29 @@ io.on('connection', (socket) => {
     });
   });
 
+  socket.on('start-paying', ({ tableId }) => {
+    if (!currentRoom || tableId === null || tableId === undefined) return;
+    const t = getTableState(currentRoom, tableId);
+    if (t.payingUserId && t.payingUserId !== socket.id) {
+      socket.emit('paying-locked', { tableId, payingUserId: t.payingUserId, payingUserName: t.payingUserName });
+      return;
+    }
+    const p = rooms.get(currentRoom)?.get(socket.id);
+    t.payingUserId = socket.id;
+    t.payingUserName = p?.nickname || 'Player';
+    io.to(currentRoom).emit('paying-status', { tableId, payingUserId: t.payingUserId, payingUserName: t.payingUserName });
+  });
+
+  socket.on('cancel-paying', ({ tableId }) => {
+    if (!currentRoom || tableId === null || tableId === undefined) return;
+    const t = getTableState(currentRoom, tableId);
+    if (t.payingUserId === socket.id) {
+      t.payingUserId = null;
+      t.payingUserName = null;
+      io.to(currentRoom).emit('paying-status', { tableId, payingUserId: null, payingUserName: null });
+    }
+  });
+
   socket.on('pay-bill', ({ tableId, mode, payerId }) => {
     if (!currentRoom || tableId === null || tableId === undefined) return;
     const t = getTableState(currentRoom, tableId);
@@ -294,6 +338,8 @@ io.on('connection', (socket) => {
     const bill = t.totalBill;
     t.status = 'paid';
     t.totalBill = 0;
+    t.payingUserId = null;
+    t.payingUserName = null;
 
     const roomPlayers = rooms.get(currentRoom);
     let diners = roomPlayers

@@ -658,25 +658,34 @@ html, body {
   }
 
   .badge {
-    padding: 4px 9px;
-    font-size: 11px;
+    padding: 3px 7px;
+    font-size: 10px;
+    white-space: nowrap;
   }
 
   .action-pill {
-    padding: 5px 10px;
-    font-size: 11px;
-    margin-right: 3px !important;
+    padding: 4px 8px;
+    font-size: 10px;
+    margin-right: 0 !important;
+    white-space: nowrap;
   }
 
   .hud-top-left {
     top: 6px;
     left: 6px;
     gap: 4px;
+    max-width: 46vw;
+    flex-wrap: wrap;
   }
 
   .hud-top-right {
     top: 6px;
     right: 6px;
+    max-width: 50vw;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
   }
 }
 

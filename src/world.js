@@ -330,6 +330,12 @@ export function buildCherpulasseryWorld(scene) {
   paySign.position.set(-8, 1.9, 8.5);
   interiorGroup.add(paySign);
 
+  // Female Cashier behind the Payment Desk
+  const cashier = createAvatar({ nickname: 'Cashier', gender: 'female', outfit: 'kurti' });
+  cashier.position.set(-8, 0, 9.7);
+  cashier.rotation.y = Math.PI;
+  interiorGroup.add(cashier);
+
   scene.add(cityGroup);
   scene.add(interiorGroup);
 
