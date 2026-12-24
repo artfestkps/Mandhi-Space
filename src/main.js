@@ -37,6 +37,7 @@ const settingsAccountLabel = document.getElementById('settings-account-label');
 const settingsChangeCharBtn = document.getElementById('settings-change-char-btn');
 const settingsChangeLoginBtn = document.getElementById('settings-change-login-btn');
 const settingsHistoryBtn = document.getElementById('settings-history-btn');
+const settingsClearDataBtn = document.getElementById('settings-clear-data-btn');
 const historyModal = document.getElementById('history-modal');
 const closeHistoryBtn = document.getElementById('close-history-btn');
 const totalSpentLabel = document.getElementById('total-spent-label');
@@ -960,6 +961,14 @@ settingsHistoryBtn.onclick = () => {
   renderCoinHistory(currentUser?.history || []);
   historyModal.classList.remove('hidden');
 };
+if (settingsClearDataBtn) {
+  settingsClearDataBtn.onclick = () => {
+    const ok = window.confirm('Clear all saved data (Guest account, character, city & balance) and return to the login screen?');
+    if (!ok) return;
+    localStorage.clear();
+    window.location.href = window.location.origin + window.location.pathname;
+  };
+}
 closeHistoryBtn.onclick = () => historyModal.classList.add('hidden');
 settingsChangeLoginBtn.onclick = () => {
   settingsModal.classList.add('hidden');
@@ -1096,15 +1105,32 @@ const joyInput = { x: 0, y: 0 };
 
 // --- Multiplayer (Socket.io) ---
 const urlParams = new URLSearchParams(window.location.search);
-const roomId = urlParams.get('room') || 'cherpulassery-public';
+const roomId = urlParams.get('room') || `${selectedCityId}-public`;
 const socket = typeof io !== 'undefined' ? io() : null;
 const remotePlayers = new Map(); // id -> { mesh, inShop }
 
-inviteBtn.onclick = () => {
+inviteBtn.onclick = async () => {
   const link = `${window.location.origin}/?room=${roomId}`;
-  navigator.clipboard?.writeText(link);
-  inviteBtn.textContent = '✅ Link Copied!';
-  setTimeout(() => { inviteBtn.textContent = '🔗 Invite Friends'; }, 2000);
+  const shareText = `വാ.... നമുക്ക് മന്തി അടിക്കാൻ പോയാല്ലോ?? ഈ ലിങ്കിൽ കയറി വാ.... ഞാൻ നിന്നെ കാത്തിരിക്കുന്നു...`;
+  const fullMessage = `${shareText}\n${link}`;
+
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: `Mandhi Space — ${currentCity.name}`,
+        text: shareText,
+        url: link
+      });
+      return;
+    } catch {
+      // User cancelled or share failed — fall back to clipboard
+    }
+  }
+  try {
+    await navigator.clipboard?.writeText(fullMessage);
+  } catch {}
+  inviteBtn.textContent = '✅ Invite Copied!';
+  setTimeout(() => { inviteBtn.textContent = '🔗 Invite Friends'; }, 2200);
 };
 
 if (socket) {
