@@ -87,7 +87,10 @@ function createTree(x, z) {
   return tree;
 }
 
-export function buildCherpulasseryWorld(scene) {
+export function buildCherpulasseryWorld(scene, cityConfig = null) {
+  const isPmn = cityConfig?.id === 'perinthalmanna';
+  const townBoardText = cityConfig?.boardText || 'CHERPULASSERY';
+  const shopBoardText = cityConfig?.openShop?.boardText || 'EMIRATES MANDHI';
   const cityGroup = new THREE.Group();
   const interiorGroup = new THREE.Group();
   interiorGroup.visible = false;
@@ -122,25 +125,47 @@ export function buildCherpulasseryWorld(scene) {
     cityGroup.add(line);
   });
 
-  // Green Highway Signboard: CHERPULASSERY
+  // Green Highway Signboard (CHERPULASSERY or PERINTHALMANNA)
   const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 5), new THREE.MeshStandardMaterial({ color: 0xaaaaaa }));
   postL.position.set(-4.5, 2.5, -22);
   const postR = postL.clone();
   postR.position.x = 4.5;
   const board = new THREE.Mesh(
     new THREE.BoxGeometry(10, 2.6, 0.25),
-    new THREE.MeshStandardMaterial({ map: makeGreenHighwayBoard('CHERPULASSERY') })
+    new THREE.MeshStandardMaterial({ map: makeGreenHighwayBoard(townBoardText) })
   );
   board.position.set(0, 4.6, -22);
   cityGroup.add(postL, postR, board);
 
-  // Green Hills on Right
-  const hill = new THREE.Mesh(
-    new THREE.ConeGeometry(28, 16, 16),
-    new THREE.MeshStandardMaterial({ color: 0x386641 })
-  );
-  hill.position.set(36, 7, -15);
-  cityGroup.add(hill);
+  // Hill Landmark (Kodikuthi Hill with flag for Perinthalmanna)
+  if (isPmn) {
+    const kodikuthi = new THREE.Group();
+    const mountain = new THREE.Mesh(
+      new THREE.ConeGeometry(28, 24, 18),
+      new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.9 })
+    );
+    mountain.position.y = 12;
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.25, 9, 8),
+      new THREE.MeshStandardMaterial({ color: 0xecf0f1 })
+    );
+    pole.position.y = 28;
+    const flag = new THREE.Mesh(
+      new THREE.BoxGeometry(5.5, 2.8, 0.15),
+      new THREE.MeshStandardMaterial({ color: 0xe74c3c })
+    );
+    flag.position.set(2.8, 30.8, 0);
+    kodikuthi.add(mountain, pole, flag);
+    kodikuthi.position.set(52, 0, -45); // Visible from center, far out of reach
+    cityGroup.add(kodikuthi);
+  } else {
+    const hill = new THREE.Mesh(
+      new THREE.ConeGeometry(28, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0x386641 })
+    );
+    hill.position.set(36, 7, -15);
+    cityGroup.add(hill);
+  }
 
   // Trees & City Buildings along the full road (NO Mandi shop buildings in hub)
   for (let z = -220; z <= 50; z += 14) {
@@ -180,7 +205,7 @@ export function buildCherpulasseryWorld(scene) {
 
   const shopBoard = new THREE.Mesh(
     new THREE.BoxGeometry(0.3, 2.2, 10),
-    new THREE.MeshStandardMaterial({ map: makeGreenHighwayBoard('EMAARAT YEMENI MANDI') })
+    new THREE.MeshStandardMaterial({ map: makeGreenHighwayBoard(shopBoardText) })
   );
   shopBoard.position.set(7.9, 4.8, -120);
   cityGroup.add(shopBoard);

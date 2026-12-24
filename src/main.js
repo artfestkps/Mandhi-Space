@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { createAvatar, OUTFIT_OPTIONS, SKIN_TONES, HAIR_STYLES } from './avatars.js';
 import { buildCherpulasseryWorld, createMandiVessel, createIndividualPlate } from './world.js';
-import { EMAARAT_MENU } from './menuData.js';
+import { CITIES } from './menuData.js';
+
+// --- Active City State (persisted across sessions) ---
+const savedCityId = localStorage.getItem('mandi_city');
+let selectedCityId = (savedCityId && CITIES[savedCityId]) ? savedCityId : 'cherpulassery';
+let currentCity = CITIES[selectedCityId];
 
 // --- DOM ---
 const container = document.getElementById('game-container');
@@ -210,7 +215,7 @@ dirLight.position.set(18, 35, 22);
 dirLight.castShadow = true;
 scene.add(dirLight);
 
-const world = buildCherpulasseryWorld(scene);
+const world = buildCherpulasseryWorld(scene, currentCity);
 
 // --- Player & Controls State ---
 let playerMesh = null;
@@ -316,8 +321,12 @@ function showStatus(text, durationMs = 0) {
 }
 
 function renderMenu() {
+  const menuHeaderTitle = document.querySelector('#menu-modal .menu-header h3');
+  const menuHeaderSub = document.querySelector('#menu-modal .menu-header .subtitle');
+  if (menuHeaderTitle) menuHeaderTitle.textContent = `🍛 ${currentCity.openShop.name} — Menu`;
+  if (menuHeaderSub) menuHeaderSub.textContent = `Unlimited Rice Available for Dine-In • ${currentCity.name}`;
   menuCategories.innerHTML = '';
-  EMAARAT_MENU.categories.forEach((cat) => {
+  currentCity.menu.categories.forEach((cat) => {
     const sec = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'menu-cat-title';
@@ -811,7 +820,7 @@ async function saveHistoryEntry(amount, mode) {
     const res = await fetch('/api/history/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-      body: JSON.stringify({ balance, entry: { shop: 'Emaarat Yemeni Mandi', amount, mode } })
+      body: JSON.stringify({ balance, entry: { shop: currentCity.openShop.name, amount, mode } })
     });
     if (res.ok) {
       const data = await res.json();
@@ -960,6 +969,7 @@ settingsChangeLoginBtn.onclick = () => {
 settingsChangeCharBtn.onclick = () => {
   settingsModal.classList.add('hidden');
   hud.classList.add('hidden');
+  if (cityPickerGroup) cityPickerGroup.classList.add('hidden');
   if (closeCustomizerBtn) closeCustomizerBtn.classList.remove('hidden');
   startBtn.textContent = 'Save Character';
   onboarding.classList.remove('hidden');
@@ -1399,11 +1409,67 @@ enterCarBtn.onclick = () => {
 };
 closeWhereBtn.onclick = () => whereModal.classList.add('hidden');
 
-destEmaarat.onclick = () => {
-  whereModal.classList.add('hidden');
-  if (socket) socket.emit('start-car-ride');
-  else beginCarRide(0);
-};
+function renderWhereToModal() {
+  const whereSub = document.getElementById('where-subtitle');
+  const whereList = document.getElementById('where-dest-list');
+  if (whereSub) whereSub.textContent = `Select a Mandi spot in ${currentCity.name}`;
+  if (!whereList) return;
+  whereList.innerHTML = '';
+
+  const openBtn = document.createElement('button');
+  openBtn.className = 'dest-btn available';
+  openBtn.innerHTML = `<span>🍛 ${currentCity.openShop.name}</span><span class="tag-open">Open</span>`;
+  openBtn.onclick = () => {
+    whereModal.classList.add('hidden');
+    if (socket) socket.emit('start-car-ride');
+    else beginCarRide(0);
+  };
+  whereList.appendChild(openBtn);
+
+  (currentCity.comingSoonShops || []).forEach((shopName) => {
+    const b = document.createElement('button');
+    b.className = 'dest-btn disabled';
+    b.disabled = true;
+    b.innerHTML = `<span>🍖 ${shopName}</span><span class="tag-soon">Coming Soon</span>`;
+    whereList.appendChild(b);
+  });
+}
+
+// Onboarding City Picker & Location Badge Switcher
+const cityPickerGroup = document.getElementById('city-picker-group');
+const cityModal = document.getElementById('city-modal');
+const closeCityBtn = document.getElementById('close-city-btn');
+
+document.querySelectorAll('#city-group .choice-btn').forEach((btn) => {
+  if (btn.dataset.city === selectedCityId) btn.classList.add('active');
+  else btn.classList.remove('active');
+  btn.onclick = () => {
+    document.querySelectorAll('#city-group .choice-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedCityId = btn.dataset.city;
+    localStorage.setItem('mandi_city', selectedCityId);
+    currentCity = CITIES[selectedCityId];
+    startBtn.textContent = `Join ${currentCity.name} →`;
+    locationBadge.textContent = `📍 ${currentCity.name}`;
+    renderMenu();
+    renderWhereToModal();
+  };
+});
+
+locationBadge.onclick = () => cityModal?.classList.remove('hidden');
+if (closeCityBtn) closeCityBtn.onclick = () => cityModal?.classList.add('hidden');
+document.querySelectorAll('[data-switch-city]').forEach((btn) => {
+  btn.onclick = () => {
+    const nextCity = btn.dataset.switchCity;
+    if (nextCity && CITIES[nextCity]) {
+      localStorage.setItem('mandi_city', nextCity);
+      window.location.reload();
+    }
+  };
+});
+
+locationBadge.textContent = `📍 ${currentCity.name}`;
+renderWhereToModal();
 
 function beginCarRide(slotIndex = 0) {
   if (isDriving || inShop) return;
@@ -1435,7 +1501,7 @@ function beginCarRide(slotIndex = 0) {
       const carCol = world.cityColliders.find((c) => c.isCar);
       if (carCol) { carCol.x = 2; carCol.z = -120; }
       playerMesh.position.set(4.3, 0, -120 + slotIndex * 1.4);
-      locationBadge.textContent = '📍 Outside Emaarat Yemeni Mandi';
+      locationBadge.textContent = `📍 Outside ${currentCity.openShop.name}`;
       enterCarBtn.textContent = '🏙️ Return to Town';
     }
   }, 1000);
@@ -1493,14 +1559,14 @@ function enterEmaaratShop() {
   scene.background = new THREE.Color(0x1c120d);
   scene.fog = null;
   playerMesh.position.set(0, 0, 9);
-  locationBadge.textContent = '🍽️ Emaarat Yemeni Mandi';
+  locationBadge.textContent = `🍽️ ${currentCity.openShop.name}`;
   enterCarBtn.classList.add('hidden');
   syncRemoteVisibility();
   if (socket) socket.emit('player-move', { x: 0, y: 0, z: 9, rotY: 0, inShop: true });
 
   if (soundEnabled && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
-    const msg = new SpeechSynthesisUtterance('Welcome to Emaarat Yemeni Mandi');
+    const msg = new SpeechSynthesisUtterance(currentCity.openShop.welcomeText);
     msg.rate = 0.95;
     window.speechSynthesis.speak(msg);
   }
