@@ -7,7 +7,8 @@ import { CITIES } from './menuData.js';
 const urlParams = new URLSearchParams(window.location.search);
 const inviteRoomParam = urlParams.get('room');
 const inviteCityParam = urlParams.get('city');
-const hasInvite = Boolean(inviteRoomParam);
+const inviteGroupParam = urlParams.get('group');
+const hasInvite = Boolean(inviteRoomParam || inviteGroupParam);
 
 function detectCityFromInvite() {
   if (inviteCityParam && CITIES[inviteCityParam]) return inviteCityParam;
@@ -21,7 +22,8 @@ const savedCityId = localStorage.getItem('mandi_city');
 let selectedCityId = invitedCity || ((savedCityId && CITIES[savedCityId]) ? savedCityId : 'perinthalmanna');
 let currentCity = CITIES[selectedCityId];
 let isDisconnectedFromGroup = false;
-let roomId = inviteRoomParam || `${selectedCityId}-public`;
+let roomId = `${selectedCityId}-public`;
+let groupId = inviteGroupParam || (inviteRoomParam && !inviteRoomParam.endsWith('-public') ? inviteRoomParam : null);
 
 // --- DOM ---
 const container = document.getElementById('game-container');
@@ -1142,24 +1144,16 @@ const socket = typeof io !== 'undefined' ? io() : null;
 const remotePlayers = new Map(); // id -> { mesh, inShop, nickname }
 const disconnectGroupBtn = document.getElementById('disconnect-group-btn');
 
-if (hasInvite && disconnectGroupBtn) {
+if (groupId && disconnectGroupBtn) {
   disconnectGroupBtn.classList.remove('hidden');
 }
 
 function disconnectFromFriendsCircle() {
   if (isDisconnectedFromGroup) return;
   isDisconnectedFromGroup = true;
+  groupId = null;
   if (disconnectGroupBtn) disconnectGroupBtn.classList.add('hidden');
-  remotePlayers.forEach((rp) => scene.remove(rp.mesh));
-  remotePlayers.clear();
-  voicePeers.forEach((_, pid) => closeVoicePeer(pid));
-  roomId = `solo-${selectedCityId}-${Math.random().toString(36).slice(2, 6)}`;
-  if (socket && playerMesh) {
-    socket.emit('join-room', {
-      roomId,
-      player: { nickname: myNickname, ...avatarConfig }
-    });
-  }
+  if (socket) socket.emit('leave-group');
   showStatus('🔓 Disconnected from friend circle. You can now travel freely!', 3500);
 }
 
@@ -1168,8 +1162,19 @@ if (disconnectGroupBtn) {
 }
 
 inviteBtn.onclick = async () => {
-  const activeRoom = inviteRoomParam && !isDisconnectedFromGroup ? roomId : `${selectedCityId}-public`;
-  const link = `${window.location.origin}/?room=${activeRoom}&city=${selectedCityId}`;
+  if (!groupId) {
+    groupId = `grp-${Math.random().toString(36).slice(2, 7)}`;
+    isDisconnectedFromGroup = false;
+    if (disconnectGroupBtn) disconnectGroupBtn.classList.remove('hidden');
+    if (socket && playerMesh) {
+      socket.emit('join-room', {
+        roomId,
+        groupId,
+        player: { nickname: myNickname, ...avatarConfig }
+      });
+    }
+  }
+  const link = `${window.location.origin}/?city=${selectedCityId}&group=${groupId}`;
   const shareText = `വാ.... നമുക്ക് മന്തി അടിക്കാൻ പോയാല്ലോ?? ഈ ലിങ്കിൽ കയറി വാ.... ഞാൻ നിന്നെ കാത്തിരിക്കുന്നു...`;
   const fullMessage = `${shareText}\n${link}`;
 
@@ -1387,6 +1392,7 @@ function finalizeSpawn(nickname) {
   if (socket) {
     socket.emit('join-room', {
       roomId,
+      groupId,
       player: { nickname, ...avatarConfig }
     });
   }
@@ -1583,22 +1589,71 @@ function renderWhereToModal() {
   });
 }
 
-// Location Badge Switcher (top-left)
+// Location Badge Switcher (top-left) — 3s blurred transition without reloading the page
 const cityModal = document.getElementById('city-modal');
 const closeCityBtn = document.getElementById('close-city-btn');
+const cityTravelOverlay = document.getElementById('city-travel-overlay');
+const cityTravelText = document.getElementById('city-travel-text');
+const cityTravelSub = document.getElementById('city-travel-sub');
+
+function switchCityWithTransition(nextCityId) {
+  if (!CITIES[nextCityId] || nextCityId === selectedCityId) {
+    cityModal?.classList.add('hidden');
+    return;
+  }
+  cityModal?.classList.add('hidden');
+  if (groupId && !isDisconnectedFromGroup) disconnectFromFriendsCircle();
+
+  const targetCity = CITIES[nextCityId];
+  if (cityTravelText) cityTravelText.textContent = `Going to ${targetCity.name}...`;
+  if (cityTravelSub) cityTravelSub.textContent = 'Arriving in 3s...';
+  cityTravelOverlay?.classList.remove('hidden');
+
+  let left = 3;
+  const iv = setInterval(() => {
+    left -= 1;
+    if (left > 0) {
+      if (cityTravelSub) cityTravelSub.textContent = `Arriving in ${left}s...`;
+    } else {
+      clearInterval(iv);
+      cityTravelOverlay?.classList.add('hidden');
+
+      inShop = false;
+      atShopOutside = false;
+      isSeated = false;
+      currentSeatId = -1;
+      unpaidBill = 0;
+      tableOrderStatus = 'idle';
+      contextBtn.classList.add('hidden');
+      grabChestBtn.classList.add('hidden');
+      openMenuBtn.classList.add('hidden');
+      eatBtn.classList.add('hidden');
+
+      remotePlayers.forEach((rp) => scene.remove(rp.mesh));
+      remotePlayers.clear();
+
+      roomId = `${nextCityId}-public`;
+      rebuildCityWorld(nextCityId);
+      scene.background = new THREE.Color(0x87ceeb);
+      scene.fog = new THREE.Fog(0x87ceeb, 35, 110);
+      if (playerMesh) playerMesh.position.set(1.5, 0, 4);
+      enterCarBtn.textContent = '🚗 Enter Car';
+
+      if (socket && playerMesh) {
+        socket.emit('join-room', {
+          roomId,
+          groupId: null,
+          player: { nickname: myNickname, ...avatarConfig }
+        });
+      }
+    }
+  }, 1000);
+}
 
 locationBadge.onclick = () => cityModal?.classList.remove('hidden');
 if (closeCityBtn) closeCityBtn.onclick = () => cityModal?.classList.add('hidden');
 document.querySelectorAll('[data-switch-city]').forEach((btn) => {
-  btn.onclick = () => {
-    const nextCity = btn.dataset.switchCity;
-    if (nextCity && CITIES[nextCity]) {
-      localStorage.setItem('mandi_city', nextCity);
-      localStorage.setItem('mandi_city_chosen', '1');
-      if (hasInvite && !isDisconnectedFromGroup) disconnectFromFriendsCircle();
-      window.location.href = window.location.origin + window.location.pathname;
-    }
-  };
+  btn.onclick = () => switchCityWithTransition(btn.dataset.switchCity);
 });
 
 locationBadge.textContent = `📍 ${currentCity.name}`;
@@ -1645,7 +1700,7 @@ function returnToTownRide() {
   if (isDriving || inShop) return;
   isDriving = true;
   playerMesh.visible = false;
-  rideBanner.innerHTML = '🚗 Returning to <strong>Cherpulassery Town</strong> — <span id="ride-countdown">3s</span>';
+  rideBanner.innerHTML = `🚗 Returning to <strong>${currentCity.name} Town</strong> — <span id="ride-countdown">3s</span>`;
   rideBanner.classList.remove('hidden');
   playCarEngineSound();
   let sec = 3;
@@ -1666,12 +1721,12 @@ function returnToTownRide() {
       rideBanner.classList.add('hidden');
       blinkOverlay.classList.remove('active');
       blinkOverlay.classList.add('hidden');
-      rideBanner.innerHTML = '🚗 Driving to <strong>Emaarat Yemeni Mandhi</strong> — <span id="ride-countdown">5s</span>';
+      rideBanner.innerHTML = `🚗 Driving to <strong>${currentCity.openShop.name}</strong> — <span id="ride-countdown">5s</span>`;
       world.car.position.set(-3.2, 0, -4);
       const carCol = world.cityColliders.find((c) => c.isCar);
       if (carCol) { carCol.x = -3.2; carCol.z = -4; }
       playerMesh.position.set(1.5, 0, 4);
-      locationBadge.textContent = '📍 Cherpulassery';
+      locationBadge.textContent = `📍 ${currentCity.name}`;
       enterCarBtn.textContent = '🚗 Enter Car';
     }
   }, 1000);
@@ -1737,7 +1792,7 @@ function exitShopToOutside() {
   scene.background = new THREE.Color(0x87ceeb);
   scene.fog = new THREE.Fog(0x87ceeb, 35, 110);
   playerMesh.position.set(5.5, 0, -120);
-  locationBadge.textContent = '📍 Outside Emaarat Yemeni Mandi';
+  locationBadge.textContent = `📍 Outside ${currentCity.openShop.name}`;
   enterCarBtn.textContent = '🏙️ Return to Town';
   contextBtn.classList.add('hidden');
   syncRemoteVisibility();

@@ -192,7 +192,12 @@ io.on('connection', (socket) => {
   totalVisits += 1;
   let currentRoom = null;
 
-  socket.on('join-room', ({ roomId, player }) => {
+  socket.on('join-room', ({ roomId, groupId, player }) => {
+    if (currentRoom && rooms.has(currentRoom)) {
+      rooms.get(currentRoom).delete(socket.id);
+      socket.to(currentRoom).emit('player-left', socket.id);
+      socket.leave(currentRoom);
+    }
     currentRoom = roomId || 'cherpulassery-public';
     socket.join(currentRoom);
     if (!rooms.has(currentRoom)) rooms.set(currentRoom, new Map());
@@ -201,7 +206,17 @@ io.on('connection', (socket) => {
     const slotIndex = roomPlayers.size;
     const spawnX = 1.5 + (slotIndex % 4) * 1.5;
     const spawnZ = 4 + Math.floor(slotIndex / 4) * 1.5;
-    const state = { id: socket.id, ...player, x: spawnX, y: 0, z: spawnZ, rotY: 0, inShop: false, isSeated: false };
+    const state = {
+      id: socket.id,
+      groupId: groupId || null,
+      ...player,
+      x: spawnX,
+      y: 0,
+      z: spawnZ,
+      rotY: 0,
+      inShop: false,
+      isSeated: false
+    };
     roomPlayers.set(socket.id, state);
 
     // First player in room becomes the Group Leader
@@ -215,6 +230,12 @@ io.on('connection', (socket) => {
     io.to(currentRoom).emit('leader-changed', { leaderId });
     // Notify others
     socket.to(currentRoom).emit('player-joined', state);
+  });
+
+  socket.on('leave-group', () => {
+    if (!currentRoom || !rooms.has(currentRoom)) return;
+    const p = rooms.get(currentRoom).get(socket.id);
+    if (p) p.groupId = null;
   });
 
   socket.on('player-move', (data) => {
@@ -246,10 +267,18 @@ io.on('connection', (socket) => {
 
   socket.on('start-car-ride', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
-    const ids = Array.from(rooms.get(currentRoom).keys());
-    ids.forEach((id, idx) => {
-      io.to(id).emit('car-ride-started', { slotIndex: idx });
-    });
+    const roomPlayers = rooms.get(currentRoom);
+    const sender = roomPlayers.get(socket.id);
+    if (sender && sender.groupId) {
+      // Only friends in the same invite group travel together
+      const groupMembers = Array.from(roomPlayers.values()).filter((p) => p.groupId === sender.groupId);
+      groupMembers.forEach((p, idx) => {
+        io.to(p.id).emit('car-ride-started', { slotIndex: idx });
+      });
+    } else {
+      // Solo player travels in their own car without pulling strangers
+      io.to(socket.id).emit('car-ride-started', { slotIndex: 0 });
+    }
   });
 
   socket.on('seat-update', ({ seatId, occupied, tableId }) => {
