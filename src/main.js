@@ -3,10 +3,25 @@ import { createAvatar, OUTFIT_OPTIONS, SKIN_TONES, HAIR_STYLES } from './avatars
 import { buildCherpulasseryWorld, createMandiVessel, createIndividualPlate } from './world.js';
 import { CITIES } from './menuData.js';
 
-// --- Active City State (persisted across sessions) ---
+// --- Active City & Invite State ---
+const urlParams = new URLSearchParams(window.location.search);
+const inviteRoomParam = urlParams.get('room');
+const inviteCityParam = urlParams.get('city');
+const hasInvite = Boolean(inviteRoomParam);
+
+function detectCityFromInvite() {
+  if (inviteCityParam && CITIES[inviteCityParam]) return inviteCityParam;
+  if (inviteRoomParam?.startsWith('perinthalmanna')) return 'perinthalmanna';
+  if (inviteRoomParam?.startsWith('cherpulassery')) return 'cherpulassery';
+  return null;
+}
+
+const invitedCity = detectCityFromInvite();
 const savedCityId = localStorage.getItem('mandi_city');
-let selectedCityId = (savedCityId && CITIES[savedCityId]) ? savedCityId : 'cherpulassery';
+let selectedCityId = invitedCity || ((savedCityId && CITIES[savedCityId]) ? savedCityId : 'perinthalmanna');
 let currentCity = CITIES[selectedCityId];
+let isDisconnectedFromGroup = false;
+let roomId = inviteRoomParam || `${selectedCityId}-public`;
 
 // --- DOM ---
 const container = document.getElementById('game-container');
@@ -216,7 +231,22 @@ dirLight.position.set(18, 35, 22);
 dirLight.castShadow = true;
 scene.add(dirLight);
 
-const world = buildCherpulasseryWorld(scene, currentCity);
+let world = buildCherpulasseryWorld(scene, currentCity);
+
+function rebuildCityWorld(cityId) {
+  if (!CITIES[cityId]) return;
+  selectedCityId = cityId;
+  currentCity = CITIES[cityId];
+  localStorage.setItem('mandi_city', cityId);
+  if (world) {
+    scene.remove(world.cityGroup);
+    scene.remove(world.interiorGroup);
+  }
+  world = buildCherpulasseryWorld(scene, currentCity);
+  locationBadge.textContent = `📍 ${currentCity.name}`;
+  renderMenu();
+  renderWhereToModal();
+}
 
 // --- Player & Controls State ---
 let playerMesh = null;
@@ -983,7 +1013,6 @@ settingsChangeLoginBtn.onclick = () => {
 settingsChangeCharBtn.onclick = () => {
   settingsModal.classList.add('hidden');
   hud.classList.add('hidden');
-  if (cityPickerGroup) cityPickerGroup.classList.add('hidden');
   if (closeCustomizerBtn) closeCustomizerBtn.classList.remove('hidden');
   startBtn.textContent = 'Save Character';
   onboarding.classList.remove('hidden');
@@ -1109,13 +1138,38 @@ const keys = {};
 const joyInput = { x: 0, y: 0 };
 
 // --- Multiplayer (Socket.io) ---
-const urlParams = new URLSearchParams(window.location.search);
-const roomId = urlParams.get('room') || `${selectedCityId}-public`;
 const socket = typeof io !== 'undefined' ? io() : null;
-const remotePlayers = new Map(); // id -> { mesh, inShop }
+const remotePlayers = new Map(); // id -> { mesh, inShop, nickname }
+const disconnectGroupBtn = document.getElementById('disconnect-group-btn');
+
+if (hasInvite && disconnectGroupBtn) {
+  disconnectGroupBtn.classList.remove('hidden');
+}
+
+function disconnectFromFriendsCircle() {
+  if (isDisconnectedFromGroup) return;
+  isDisconnectedFromGroup = true;
+  if (disconnectGroupBtn) disconnectGroupBtn.classList.add('hidden');
+  remotePlayers.forEach((rp) => scene.remove(rp.mesh));
+  remotePlayers.clear();
+  voicePeers.forEach((_, pid) => closeVoicePeer(pid));
+  roomId = `solo-${selectedCityId}-${Math.random().toString(36).slice(2, 6)}`;
+  if (socket && playerMesh) {
+    socket.emit('join-room', {
+      roomId,
+      player: { nickname: myNickname, ...avatarConfig }
+    });
+  }
+  showStatus('🔓 Disconnected from friend circle. You can now travel freely!', 3500);
+}
+
+if (disconnectGroupBtn) {
+  disconnectGroupBtn.onclick = disconnectFromFriendsCircle;
+}
 
 inviteBtn.onclick = async () => {
-  const link = `${window.location.origin}/?room=${roomId}`;
+  const activeRoom = inviteRoomParam && !isDisconnectedFromGroup ? roomId : `${selectedCityId}-public`;
+  const link = `${window.location.origin}/?room=${activeRoom}&city=${selectedCityId}`;
   const shareText = `വാ.... നമുക്ക് മന്തി അടിക്കാൻ പോയാല്ലോ?? ഈ ലിങ്കിൽ കയറി വാ.... ഞാൻ നിന്നെ കാത്തിരിക്കുന്നു...`;
   const fullMessage = `${shareText}\n${link}`;
 
@@ -1140,6 +1194,7 @@ inviteBtn.onclick = async () => {
 
 if (socket) {
   socket.on('room-state', (list) => {
+    let buddyInShop = null;
     list.forEach((p) => {
       if (p.id !== socket.id && !remotePlayers.has(p.id)) {
         const m = createAvatar(p);
@@ -1147,8 +1202,12 @@ if (socket) {
         m.visible = (p.inShop === inShop);
         scene.add(m);
         remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend' });
+        if (p.inShop) buddyInShop = p.nickname || 'Your friend';
       }
     });
+    if (buddyInShop && !inShop) {
+      showStatus(`🍛 ${buddyInShop} is already inside ${currentCity.openShop.name}! Enter car to join.`, 5500);
+    }
   });
 
   socket.on('player-joined', (p) => {
@@ -1213,7 +1272,9 @@ if (socket) {
   socket.on('shop-full', () => {
     locationBadge.textContent = '🚫 Shop is Full (30/30) — Please Wait!';
   });
-  socket.on('car-ride-started', ({ slotIndex }) => beginCarRide(slotIndex));
+  socket.on('car-ride-started', ({ slotIndex }) => {
+    if (!isDisconnectedFromGroup) beginCarRide(slotIndex);
+  });
   socket.on('seat-updated', ({ seatId, occupied }) => {
     if (world.seats[seatId]) {
       world.seats[seatId].occupied = occupied;
@@ -1297,7 +1358,10 @@ if (socket) {
   });
 }
 
-function spawnLocalPlayer(nickname) {
+const citySelectScreen = document.getElementById('city-select-screen');
+let pendingNickname = null;
+
+function finalizeSpawn(nickname) {
   myNickname = nickname;
   localStorage.setItem('mandi_avatar_config', JSON.stringify({ nickname, ...avatarConfig }));
   if (playerMesh) {
@@ -1317,6 +1381,7 @@ function spawnLocalPlayer(nickname) {
   playerMesh.position.set(1.5 + (mySlot % 4) * 1.5, 0, 4 + Math.floor(mySlot / 4) * 1.5);
   scene.add(playerMesh);
   onboarding.classList.add('hidden');
+  citySelectScreen?.classList.add('hidden');
   hud.classList.remove('hidden');
   startAmbientMusic();
   if (socket) {
@@ -1326,6 +1391,27 @@ function spawnLocalPlayer(nickname) {
     });
   }
 }
+
+function spawnLocalPlayer(nickname) {
+  if (playerMesh || hasInvite || localStorage.getItem('mandi_city_chosen')) {
+    finalizeSpawn(nickname);
+    return;
+  }
+  pendingNickname = nickname;
+  onboarding.classList.add('hidden');
+  citySelectScreen?.classList.remove('hidden');
+}
+
+document.querySelectorAll('[data-pick-city]').forEach((btn) => {
+  btn.onclick = () => {
+    const picked = btn.dataset.pickCity;
+    if (!picked || !CITIES[picked]) return;
+    localStorage.setItem('mandi_city_chosen', '1');
+    if (!hasInvite) roomId = `${picked}-public`;
+    rebuildCityWorld(picked);
+    finalizeSpawn(pendingNickname || document.getElementById('nickname-input').value.trim() || 'Guest');
+  };
+});
 
 startBtn.onclick = () => {
   const nickInput = document.getElementById('nickname-input');
@@ -1440,6 +1526,7 @@ enterCarBtn.onclick = () => {
   } else if (atShopOutside) {
     returnToTownRide();
   } else {
+    renderWhereToModal();
     whereModal.classList.remove('hidden');
   }
 };
@@ -1448,16 +1535,41 @@ closeWhereBtn.onclick = () => whereModal.classList.add('hidden');
 function renderWhereToModal() {
   const whereSub = document.getElementById('where-subtitle');
   const whereList = document.getElementById('where-dest-list');
-  if (whereSub) whereSub.textContent = `Select a Mandi spot in ${currentCity.name}`;
   if (!whereList) return;
   whereList.innerHTML = '';
 
+  // Check if a buddy in the friend circle is already inside the shop
+  let buddyName = null;
+  remotePlayers.forEach((rp) => { if (rp.inShop) buddyName = rp.nickname || 'Buddy'; });
+
+  if (hasInvite && !isDisconnectedFromGroup && buddyName) {
+    if (whereSub) whereSub.textContent = `${buddyName} is inside ${currentCity.openShop.name}!`;
+    const goBuddyBtn = document.createElement('button');
+    goBuddyBtn.className = 'dest-btn available';
+    goBuddyBtn.innerHTML = `<span>🚗 Go to Buddy (${currentCity.openShop.name})</span><span class="tag-open">Join</span>`;
+    goBuddyBtn.onclick = () => {
+      whereModal.classList.add('hidden');
+      beginCarRide(0);
+    };
+    const disconnectBtn = document.createElement('button');
+    disconnectBtn.className = 'dest-btn available';
+    disconnectBtn.style.borderColor = '#e74c3c';
+    disconnectBtn.innerHTML = `<span>🔓 Disconnect &amp; Choose Other Shop</span><span class="tag-soon" style="color:#ff7675;">Solo</span>`;
+    disconnectBtn.onclick = () => {
+      disconnectFromFriendsCircle();
+      renderWhereToModal();
+    };
+    whereList.append(goBuddyBtn, disconnectBtn);
+    return;
+  }
+
+  if (whereSub) whereSub.textContent = `Select a Mandi spot in ${currentCity.name}`;
   const openBtn = document.createElement('button');
   openBtn.className = 'dest-btn available';
   openBtn.innerHTML = `<span>🍛 ${currentCity.openShop.name}</span><span class="tag-open">Open</span>`;
   openBtn.onclick = () => {
     whereModal.classList.add('hidden');
-    if (socket) socket.emit('start-car-ride');
+    if (socket && !isDisconnectedFromGroup) socket.emit('start-car-ride');
     else beginCarRide(0);
   };
   whereList.appendChild(openBtn);
@@ -1471,26 +1583,9 @@ function renderWhereToModal() {
   });
 }
 
-// Onboarding City Picker & Location Badge Switcher
-const cityPickerGroup = document.getElementById('city-picker-group');
+// Location Badge Switcher (top-left)
 const cityModal = document.getElementById('city-modal');
 const closeCityBtn = document.getElementById('close-city-btn');
-
-document.querySelectorAll('#city-group .choice-btn').forEach((btn) => {
-  if (btn.dataset.city === selectedCityId) btn.classList.add('active');
-  else btn.classList.remove('active');
-  btn.onclick = () => {
-    document.querySelectorAll('#city-group .choice-btn').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    selectedCityId = btn.dataset.city;
-    localStorage.setItem('mandi_city', selectedCityId);
-    currentCity = CITIES[selectedCityId];
-    startBtn.textContent = `Join ${currentCity.name} →`;
-    locationBadge.textContent = `📍 ${currentCity.name}`;
-    renderMenu();
-    renderWhereToModal();
-  };
-});
 
 locationBadge.onclick = () => cityModal?.classList.remove('hidden');
 if (closeCityBtn) closeCityBtn.onclick = () => cityModal?.classList.add('hidden');
@@ -1499,7 +1594,9 @@ document.querySelectorAll('[data-switch-city]').forEach((btn) => {
     const nextCity = btn.dataset.switchCity;
     if (nextCity && CITIES[nextCity]) {
       localStorage.setItem('mandi_city', nextCity);
-      window.location.reload();
+      localStorage.setItem('mandi_city_chosen', '1');
+      if (hasInvite && !isDisconnectedFromGroup) disconnectFromFriendsCircle();
+      window.location.href = window.location.origin + window.location.pathname;
     }
   };
 });
@@ -1512,18 +1609,19 @@ function beginCarRide(slotIndex = 0) {
   whereModal.classList.add('hidden');
   isDriving = true;
   playerMesh.visible = false;
+  rideBanner.innerHTML = `🚗 Driving to <strong>${currentCity.openShop.name}</strong> — <span id="ride-countdown">5s</span>`;
   rideBanner.classList.remove('hidden');
   playCarEngineSound();
   let sec = 5;
-  rideCountdown.textContent = `${sec}s`;
   const timer = setInterval(() => {
     sec -= 1;
+    const cd = document.getElementById('ride-countdown');
     if (sec === 1) {
       blinkOverlay.classList.remove('hidden');
       blinkOverlay.classList.add('active');
     }
     if (sec > 0) {
-      rideCountdown.textContent = `${sec}s`;
+      if (cd) cd.textContent = `${sec}s`;
     } else {
       clearInterval(timer);
       isDriving = false;

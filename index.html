@@ -97,16 +97,26 @@
           <label>Outfit</label>
           <div class="pill-wrap" id="outfit-pills"></div>
         </div>
-
-        <div class="form-group" id="city-picker-group">
-          <label>Select City</label>
-          <div class="btn-group" id="city-group">
-            <button type="button" class="choice-btn active" data-city="cherpulassery">Cherpulassery</button>
-            <button type="button" class="choice-btn" data-city="perinthalmanna">Perinthalmanna</button>
-          </div>
-          <span style="font-size:11px;color:#8ab09d;margin-top:2px;">More cities will be added soon</span>
-        </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Separate City Selection Screen (shown after character setup unless joined via invite link) -->
+  <div id="city-select-screen" class="overlay hidden">
+    <div class="where-card" style="text-align:center;">
+      <h3 style="color:#f6d365;margin-bottom:4px;">📍 Choose Your City</h3>
+      <p class="subtitle">Select where you want to hang out &amp; eat Mandhi</p>
+      <div class="dest-list">
+        <button type="button" class="dest-btn available" data-pick-city="perinthalmanna">
+          <span>⛰️ Perinthalmanna</span>
+          <span class="tag-open">Naqashi Mandhi</span>
+        </button>
+        <button type="button" class="dest-btn available" data-pick-city="cherpulassery">
+          <span>📍 Cherpulassery</span>
+          <span class="tag-open">Emirates Mandhi</span>
+        </button>
+      </div>
+      <p style="font-size:11px;color:#8ab09d;margin-top:12px;">More cities will be added soon</p>
     </div>
   </div>
 
@@ -119,10 +129,11 @@
     </div>
 
     <div class="hud-top-right">
-      <button id="sound-btn" class="action-pill" style="background: #173a2c; color: #f6d365; border:1px solid #f6d365; margin-right: 6px;">🔊 Sound On</button>
-      <button id="mic-btn" class="action-pill" style="background: #2c3e50; color: #fff; margin-right: 6px;">🔇 Mic Off</button>
-      <button id="invite-btn" class="action-pill" style="background: #2ecc71; color: #091a13; margin-right: 6px;">🔗 Invite Friends</button>
-      <button id="settings-btn" class="action-pill" style="background: #173a2c; color: #fff; border: 1px solid #2b5944;">⚙️ Settings</button>
+      <button id="invite-btn" class="action-pill hud-row1" style="background: #2ecc71; color: #091a13;">🔗 Invite Friends</button>
+      <button id="settings-btn" class="action-pill hud-row1" style="background: #173a2c; color: #fff; border: 1px solid #2b5944;">⚙️ Settings</button>
+      <button id="sound-btn" class="action-pill hud-row2" style="background: #173a2c; color: #f6d365; border:1px solid #f6d365;">🔊 Sound On</button>
+      <button id="mic-btn" class="action-pill hud-row2" style="background: #2c3e50; color: #fff;">🔇 Mic Off</button>
+      <button id="disconnect-group-btn" class="action-pill hud-row2 hidden" style="background: #641e16; color: #ff7675; border: 1px solid #e74c3c;">🔓 Leave Group</button>
     </div>
 
     <!-- Settings Modal -->
@@ -211,13 +222,13 @@
         <h3>📍 Change City</h3>
         <p class="subtitle">Choose your town in Mandhi Space</p>
         <div class="dest-list">
-          <button type="button" class="dest-btn available" data-switch-city="cherpulassery">
-            <span>📍 Cherpulassery</span>
-            <span class="tag-open">Emirates Mandhi</span>
-          </button>
           <button type="button" class="dest-btn available" data-switch-city="perinthalmanna">
             <span>⛰️ Perinthalmanna</span>
             <span class="tag-open">Naqashi Mandhi</span>
+          </button>
+          <button type="button" class="dest-btn available" data-switch-city="cherpulassery">
+            <span>📍 Cherpulassery</span>
+            <span class="tag-open">Emirates Mandhi</span>
           </button>
         </div>
         <p style="font-size:11px;color:#8ab09d;text-align:center;margin-top:10px;">More cities will be added soon</p>
