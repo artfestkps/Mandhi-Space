@@ -521,13 +521,13 @@ function onFoodServed({ tableId, totalBill }) {
   unpaidBill = totalBill;
   tableOrderStatus = 'served';
   if (seatedCount >= 2) {
-    showStatus(`🍛 Emaarat Mandi is served! Race to grab the Chest Piece!`);
+    showStatus(`🍛 ${currentCity.openShop.name} is served! Race to grab the Chest Piece!`);
     if (inShop && (currentTableId === tableId || currentTableId === null)) {
       grabChestBtn.classList.remove('hidden');
       eatBtn.classList.remove('hidden');
     }
   } else {
-    showStatus(`🍛 Emaarat Mandi is served! Enjoy your meal.`);
+    showStatus(`🍛 ${currentCity.openShop.name} is served! Enjoy your meal.`);
     if (inShop && (currentTableId === tableId || currentTableId === null)) {
       grabChestBtn.classList.add('hidden');
       eatBtn.classList.remove('hidden');
