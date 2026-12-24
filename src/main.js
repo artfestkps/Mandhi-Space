@@ -616,21 +616,20 @@ function playRemoteEatingAnimation(mesh) {
   }, 1000);
 }
 
-eatBtn.onclick = () => {
+function startGroupEating(tId) {
   eatBtn.classList.add('hidden');
-  const tId = currentTableId ?? 0;
+  grabChestBtn.classList.add('hidden');
   ensureTablePlates(tId);
   setTablePlatesFoodVisible(tId, true); // Serve rice + piece to ALL friends' plates on table
-  if (socket) socket.emit('player-eating', { tableId: tId });
   let sec = 10;
   const { rightArm } = playerMesh.userData;
   if (eatInterval) clearInterval(eatInterval);
-  showStatus(`😋 Eating Emaarat Mandi... ${sec}s left`);
+  showStatus(`😋 Eating ${currentCity.openShop.name}... ${sec}s left`);
   eatInterval = setInterval(() => {
     sec -= 1;
     if (rightArm) rightArm.rotation.x = sec % 2 === 0 ? -1.4 : -0.6;
     if (sec > 0) {
-      showStatus(`😋 Eating Emaarat Mandi... ${sec}s left`);
+      showStatus(`😋 Eating ${currentCity.openShop.name}... ${sec}s left`);
     } else {
       clearInterval(eatInterval);
       eatInterval = null;
@@ -640,6 +639,12 @@ eatBtn.onclick = () => {
       startHangoutTimer();
     }
   }, 1000);
+}
+
+eatBtn.onclick = () => {
+  const tId = currentTableId ?? 0;
+  if (socket) socket.emit('player-eating', { tableId: tId });
+  startGroupEating(tId);
 };
 
 function startHangoutTimer() {
@@ -1234,8 +1239,13 @@ if (socket) {
   socket.on('player-started-eating', ({ playerId, tableId }) => {
     const rp = remotePlayers.get(playerId);
     if (rp?.mesh) playRemoteEatingAnimation(rp.mesh);
-    ensureTablePlates(tableId);
-    setTablePlatesFoodVisible(tableId, true);
+    if (inShop && (currentTableId === tableId || currentTableId === null)) {
+      startGroupEating(tableId);
+    } else {
+      ensureTablePlates(tableId);
+      setTablePlatesFoodVisible(tableId, true);
+      setTimeout(() => clearTableFood(tableId), 10000);
+    }
   });
   socket.on('order-cooking', (d) => {
     openMenuBtn.classList.add('hidden');
