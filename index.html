@@ -134,9 +134,33 @@
         <button id="settings-btn" class="action-pill" style="background: #173a2c; color: #fff; border: 1px solid #2b5944;">⚙️ Settings</button>
       </div>
       <div class="hud-top-row2">
+        <button id="chat-toggle-btn" class="action-pill" style="background: #1a3a4a; color: #74b9ff; border: 1px solid #74b9ff;">💬 Chat</button>
         <button id="sound-btn" class="action-pill" style="background: #173a2c; color: #f6d365; border:1px solid #f6d365;">🔊 Sound On</button>
         <button id="mic-btn" class="action-pill" style="background: #2c3e50; color: #fff;">🔇 Mic Off</button>
         <button id="disconnect-group-btn" class="action-pill hidden" style="background: #641e16; color: #ff7675; border: 1px solid #e74c3c;">🔓 Leave Group</button>
+      </div>
+    </div>
+
+    <!-- Public Chat & Online Players (Friend Request) Panel -->
+    <div id="public-chat-panel" class="chat-panel hidden">
+      <div class="chat-header">
+        <span>💬 Public Chat &amp; Players</span>
+        <button type="button" id="close-chat-btn" class="rot-btn" style="flex:0;padding:1px 7px;font-size:12px;">✕</button>
+      </div>
+      <div id="online-players-list" class="online-players-list"></div>
+      <div id="chat-messages" class="chat-messages"></div>
+      <div class="chat-input-row">
+        <input id="chat-input" type="text" maxlength="120" placeholder="Type a message..." />
+        <button type="button" id="chat-send-btn" class="add-item-btn" style="padding:6px 10px;">Send</button>
+      </div>
+    </div>
+
+    <!-- Incoming Friend Request Popup -->
+    <div id="friend-req-popup" class="where-card hidden" style="position:fixed;bottom:90px;left:50%;transform:translateX(-50%);z-index:130;width:min(320px,90vw);padding:12px 14px;text-align:center;">
+      <p id="friend-req-text" style="font-size:13px;font-weight:700;margin-bottom:8px;"></p>
+      <div class="btn-group">
+        <button type="button" id="friend-accept-btn" class="primary-btn" style="padding:7px;">Accept</button>
+        <button type="button" id="friend-decline-btn" class="secondary-btn" style="margin-top:0;padding:7px;">Decline</button>
       </div>
     </div>
 

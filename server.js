@@ -158,15 +158,17 @@ function getTableState(roomId, tableId) {
   return tables.get(tableId);
 }
 
-let totalVisits = 0;
+const uniqueVisitors = new Set();
 let totalOrdersPlaced = 0;
 
 app.get('/api/admin/stats', (req, res) => {
   let activePlayers = 0;
-  let inShopPlayers = 0;
-  rooms.forEach((roomMap) => {
+  let inCherpulassery = 0;
+  let inPerinthalmanna = 0;
+  rooms.forEach((roomMap, roomKey) => {
     activePlayers += roomMap.size;
-    roomMap.forEach((p) => { if (p.inShop) inShopPlayers += 1; });
+    if (String(roomKey).startsWith('perinthalmanna')) inPerinthalmanna += roomMap.size;
+    else inCherpulassery += roomMap.size;
   });
   const allUsers = Object.values(users);
   const guestUsersCount = allUsers.filter((u) => u.isGuest || String(u.email).startsWith('guest-')).length;
@@ -174,8 +176,9 @@ app.get('/api/admin/stats', (req, res) => {
 
   res.json({
     activePlayers,
-    inShopPlayers,
-    totalVisits,
+    inCherpulassery,
+    inPerinthalmanna,
+    uniqueVisits: uniqueVisitors.size,
     totalOrdersPlaced,
     guestUsersCount,
     registeredUsersCount,
@@ -189,8 +192,50 @@ app.get('/admin', (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  totalVisits += 1;
+  const ip = socket.handshake.headers['x-forwarded-for']?.split(',')[0]?.trim() || socket.handshake.address || socket.id;
+  uniqueVisitors.add(ip);
   let currentRoom = null;
+
+  socket.on('register-visitor', ({ visitorId }) => {
+    if (visitorId) uniqueVisitors.add(`vid:${visitorId}`);
+  });
+
+  // Public chat within the current city room
+  socket.on('public-chat', ({ text }) => {
+    if (!currentRoom || !rooms.has(currentRoom)) return;
+    const clean = String(text || '').trim().slice(0, 140);
+    if (!clean) return;
+    const p = rooms.get(currentRoom).get(socket.id);
+    io.to(currentRoom).emit('public-chat-msg', {
+      fromId: socket.id,
+      nickname: p?.nickname || 'Player',
+      text: clean
+    });
+  });
+
+  // Friend request system for non-friends
+  socket.on('friend-request', ({ toId }) => {
+    if (!currentRoom || !rooms.has(currentRoom) || !toId) return;
+    const fromP = rooms.get(currentRoom).get(socket.id);
+    if (!fromP) return;
+    io.to(toId).emit('friend-request-received', {
+      fromId: socket.id,
+      fromName: fromP.nickname || 'Player'
+    });
+  });
+
+  socket.on('friend-accept', ({ fromId }) => {
+    if (!currentRoom || !rooms.has(currentRoom) || !fromId) return;
+    const roomPlayers = rooms.get(currentRoom);
+    const me = roomPlayers.get(socket.id);
+    const other = roomPlayers.get(fromId);
+    if (!me || !other) return;
+    const sharedGroup = other.groupId || me.groupId || `grp-${Math.random().toString(36).slice(2, 7)}`;
+    me.groupId = sharedGroup;
+    other.groupId = sharedGroup;
+    io.to(socket.id).emit('friend-linked', { groupId: sharedGroup, friendId: fromId, friendName: other.nickname || 'Friend' });
+    io.to(fromId).emit('friend-linked', { groupId: sharedGroup, friendId: socket.id, friendName: me.nickname || 'Friend' });
+  });
 
   socket.on('join-room', ({ roomId, groupId, player }) => {
     if (currentRoom && rooms.has(currentRoom)) {

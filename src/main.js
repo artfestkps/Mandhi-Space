@@ -1197,7 +1197,122 @@ inviteBtn.onclick = async () => {
   setTimeout(() => { inviteBtn.textContent = '🔗 Invite Friends'; }, 2200);
 };
 
+// --- Persistent Visitor ID for Unique Visit Tracking ---
+let visitorId = localStorage.getItem('mandi_visitor_id');
+if (!visitorId) {
+  visitorId = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  localStorage.setItem('mandi_visitor_id', visitorId);
+}
+
+// --- Public Chat & Friend Request UI ---
+const chatToggleBtn = document.getElementById('chat-toggle-btn');
+const publicChatPanel = document.getElementById('public-chat-panel');
+const closeChatBtn = document.getElementById('close-chat-btn');
+const onlinePlayersList = document.getElementById('online-players-list');
+const chatMessages = document.getElementById('chat-messages');
+const chatInput = document.getElementById('chat-input');
+const chatSendBtn = document.getElementById('chat-send-btn');
+const friendReqPopup = document.getElementById('friend-req-popup');
+const friendReqText = document.getElementById('friend-req-text');
+const friendAcceptBtn = document.getElementById('friend-accept-btn');
+const friendDeclineBtn = document.getElementById('friend-decline-btn');
+let pendingFriendFromId = null;
+
+function renderOnlinePlayersList() {
+  if (!onlinePlayersList) return;
+  onlinePlayersList.innerHTML = '';
+  if (remotePlayers.size === 0) {
+    onlinePlayersList.innerHTML = '<span style="font-size:10px;color:#8ab09d;">No other players online in this city yet</span>';
+    return;
+  }
+  remotePlayers.forEach((rp, id) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'player-chip-btn';
+    const sameGroup = Boolean(groupId && rp.groupId && rp.groupId === groupId);
+    btn.textContent = sameGroup ? `🤝 ${rp.nickname}` : `➕ ${rp.nickname}`;
+    btn.title = sameGroup ? 'Already in your friend circle' : `Send friend request to ${rp.nickname}`;
+    btn.onclick = () => {
+      if (sameGroup || !socket) return;
+      socket.emit('friend-request', { toId: id });
+      showStatus(`📨 Friend request sent to ${rp.nickname}!`, 3000);
+    };
+    onlinePlayersList.appendChild(btn);
+  });
+}
+
+function appendChatMessage(sender, text) {
+  if (!chatMessages) return;
+  const div = document.createElement('div');
+  div.innerHTML = `<strong style="color:#f6d365;">${sender}:</strong> `;
+  const span = document.createElement('span');
+  span.textContent = text;
+  div.appendChild(span);
+  chatMessages.appendChild(div);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+if (chatToggleBtn) {
+  chatToggleBtn.onclick = () => {
+    publicChatPanel?.classList.toggle('hidden');
+    renderOnlinePlayersList();
+  };
+}
+if (closeChatBtn) closeChatBtn.onclick = () => publicChatPanel?.classList.add('hidden');
+
+function sendPublicChat() {
+  const txt = chatInput?.value.trim();
+  if (!txt || !socket) return;
+  socket.emit('public-chat', { text: txt });
+  chatInput.value = '';
+}
+if (chatSendBtn) chatSendBtn.onclick = sendPublicChat;
+if (chatInput) {
+  chatInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') sendPublicChat();
+  });
+}
+
+if (friendAcceptBtn) {
+  friendAcceptBtn.onclick = () => {
+    friendReqPopup?.classList.add('hidden');
+    if (pendingFriendFromId && socket) {
+      socket.emit('friend-accept', { fromId: pendingFriendFromId });
+    }
+    pendingFriendFromId = null;
+  };
+}
+if (friendDeclineBtn) {
+  friendDeclineBtn.onclick = () => {
+    friendReqPopup?.classList.add('hidden');
+    pendingFriendFromId = null;
+  };
+}
+
 if (socket) {
+  socket.emit('register-visitor', { visitorId });
+
+  socket.on('public-chat-msg', ({ nickname, text }) => {
+    appendChatMessage(nickname, text);
+  });
+
+  socket.on('friend-request-received', ({ fromId, fromName }) => {
+    pendingFriendFromId = fromId;
+    if (friendReqText) friendReqText.textContent = `🤝 ${fromName} wants to be friends & eat together!`;
+    friendReqPopup?.classList.remove('hidden');
+  });
+
+  socket.on('friend-linked', ({ groupId: newGroupId, friendId, friendName }) => {
+    groupId = newGroupId;
+    isDisconnectedFromGroup = false;
+    if (disconnectGroupBtn) disconnectGroupBtn.classList.remove('hidden');
+    const rp = remotePlayers.get(friendId);
+    if (rp) rp.groupId = newGroupId;
+    renderOnlinePlayersList();
+    showStatus(`🎉 You and ${friendName} are now friends!`, 4000);
+  });
+
   socket.on('room-state', (list) => {
     let buddyInShop = null;
     list.forEach((p) => {
@@ -1206,10 +1321,11 @@ if (socket) {
         m.position.set(p.x || 1.5, p.y || 0, p.z || 4);
         m.visible = (p.inShop === inShop);
         scene.add(m);
-        remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend' });
-        if (p.inShop) buddyInShop = p.nickname || 'Your friend';
+        remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null });
+        if (groupId && p.groupId === groupId && p.inShop) buddyInShop = p.nickname || 'Your friend';
       }
     });
+    renderOnlinePlayersList();
     if (buddyInShop && !inShop) {
       showStatus(`🍛 ${buddyInShop} is already inside ${currentCity.openShop.name}! Enter car to join.`, 5500);
     }
@@ -1221,7 +1337,8 @@ if (socket) {
     m.position.set(p.x || 1.5, p.y || 0, p.z || 4);
     m.visible = (p.inShop === inShop);
     scene.add(m);
-    remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend' });
+    remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null });
+    renderOnlinePlayersList();
   });
 
   socket.on('player-moved', (d) => {
@@ -1237,6 +1354,7 @@ if (socket) {
     const rp = remotePlayers.get(id);
     if (rp) { scene.remove(rp.mesh); remotePlayers.delete(id); }
     closeVoicePeer(id);
+    renderOnlinePlayersList();
   });
 
   // WebRTC Voice Signaling listeners (scoped to room)
@@ -1292,7 +1410,8 @@ if (socket) {
     }
   });
   socket.on('leader-changed', ({ leaderId }) => {
-    isLeader = !socket || leaderId === socket.id;
+    // Solo players (no friend group) are always their own leader!
+    isLeader = !socket || !groupId || leaderId === socket.id;
     if (isSeated && (tableOrderStatus === 'idle' || tableOrderStatus === 'paid')) {
       if (isLeader) {
         openMenuBtn.classList.remove('hidden');

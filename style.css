@@ -709,6 +709,82 @@ html, body {
   gap: 6px;
 }
 
+/* Public Chat & Online Players Panel */
+.chat-panel {
+  position: fixed;
+  top: 84px;
+  right: 12px;
+  width: min(290px, 84vw);
+  height: min(270px, 52vh);
+  background: rgba(16, 42, 32, 0.94);
+  border: 1px solid #74b9ff;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  gap: 6px;
+  pointer-events: auto;
+  z-index: 40;
+}
+
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #74b9ff;
+  border-bottom: 1px solid #2b5944;
+  padding-bottom: 4px;
+}
+
+.online-players-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 48px;
+  overflow-y: auto;
+}
+
+.player-chip-btn {
+  background: #091a13;
+  border: 1px solid #2b5944;
+  color: #cbe3d6;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.player-chip-btn:hover { border-color: #f6d365; color: #f6d365; }
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-input-row input {
+  flex: 1;
+  background: #091a13;
+  border: 1px solid #2b5944;
+  color: #fff;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
 .action-pill {
   background: linear-gradient(135deg, #f6d365, #e67e22);
   border: none;
