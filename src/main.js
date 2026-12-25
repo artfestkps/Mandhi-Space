@@ -1954,7 +1954,15 @@ function updateJoy(t) {
 }
 
 let currentSeatId = -1;
+let nearbyStrangerId = null;
 contextBtn.onclick = () => {
+  if (contextBtn.dataset.mode === 'addfriend' && nearbyStrangerId && socket) {
+    socket.emit('friend-request', { toId: nearbyStrangerId });
+    const rp = remotePlayers.get(nearbyStrangerId);
+    showStatus(`📨 Friend request sent to ${rp?.nickname || 'Player'}!`, 3000);
+    contextBtn.classList.add('hidden');
+    return;
+  }
   if (!inShop) return;
   if (contextBtn.dataset.mode === 'pay') {
     openPaymentModal();
@@ -2128,6 +2136,22 @@ function animate() {
       });
     }
 
+    // Proximity check for nearby non-friend player -> "Add Friend" button
+    nearbyStrangerId = null;
+    if (!isSeated && !isDriving) {
+      let closestDist = 3.2;
+      remotePlayers.forEach((rp, id) => {
+        if (rp.inShop !== inShop) return;
+        const alreadyFriend = Boolean(groupId && rp.groupId && rp.groupId === groupId);
+        if (alreadyFriend) return;
+        const d = Math.hypot(rp.mesh.position.x - playerMesh.position.x, rp.mesh.position.z - playerMesh.position.z);
+        if (d < closestDist) {
+          closestDist = d;
+          nearbyStrangerId = id;
+        }
+      });
+    }
+
     if (inShop && !isSeated) {
       const nearPay = Math.hypot(-8 - playerMesh.position.x, 8.5 - playerMesh.position.z) < 2.8;
       const nearWash = Math.hypot(8.5 - playerMesh.position.x, 8.5 - playerMesh.position.z) < 2.4;
@@ -2149,6 +2173,20 @@ function animate() {
       } else if (nearSeat) {
         contextBtn.dataset.mode = 'sit';
         contextBtn.textContent = 'Sit';
+        contextBtn.classList.remove('hidden');
+      } else if (nearbyStrangerId) {
+        const rp = remotePlayers.get(nearbyStrangerId);
+        contextBtn.dataset.mode = 'addfriend';
+        contextBtn.textContent = `🤝 Add ${rp?.nickname || 'Friend'}`;
+        contextBtn.classList.remove('hidden');
+      } else {
+        contextBtn.classList.add('hidden');
+      }
+    } else if (!inShop && !isDriving) {
+      if (nearbyStrangerId) {
+        const rp = remotePlayers.get(nearbyStrangerId);
+        contextBtn.dataset.mode = 'addfriend';
+        contextBtn.textContent = `🤝 Add ${rp?.nickname || 'Friend'}`;
         contextBtn.classList.remove('hidden');
       } else {
         contextBtn.classList.add('hidden');
