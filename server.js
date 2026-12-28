@@ -187,6 +187,10 @@ app.get('/api/admin/stats', (req, res) => {
   });
 });
 
+app.get('/ping', (req, res) => {
+  res.status(200).send('ok');
+});
+
 app.get('/admin', (req, res) => {
   res.sendFile(path.join(__dirname, 'admin.html'));
 });

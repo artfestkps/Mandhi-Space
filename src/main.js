@@ -2126,14 +2126,33 @@ function animate() {
       exitShopToOutside();
     }
 
+    // Only emit player-move when position/rotation actually changed, max ~10/sec (cuts bandwidth ~90%)
     if (socket && playerMesh) {
-      socket.emit('player-move', {
-        x: playerMesh.position.x,
-        y: playerMesh.position.y,
-        z: playerMesh.position.z,
-        rotY: playerMesh.rotation.y,
-        inShop
-      });
+      const now = performance.now();
+      const last = playerMesh.userData.lastNet || { t: 0, x: 999, y: 999, z: 999, r: 999, s: null };
+      const moved =
+        Math.abs(playerMesh.position.x - last.x) > 0.03 ||
+        Math.abs(playerMesh.position.y - last.y) > 0.03 ||
+        Math.abs(playerMesh.position.z - last.z) > 0.03 ||
+        Math.abs(playerMesh.rotation.y - last.r) > 0.05 ||
+        inShop !== last.s;
+      if (moved && now - last.t > 100) {
+        playerMesh.userData.lastNet = {
+          t: now,
+          x: playerMesh.position.x,
+          y: playerMesh.position.y,
+          z: playerMesh.position.z,
+          r: playerMesh.rotation.y,
+          s: inShop
+        };
+        socket.emit('player-move', {
+          x: Number(playerMesh.position.x.toFixed(2)),
+          y: Number(playerMesh.position.y.toFixed(2)),
+          z: Number(playerMesh.position.z.toFixed(2)),
+          rotY: Number(playerMesh.rotation.y.toFixed(2)),
+          inShop
+        });
+      }
     }
 
     // Proximity check for nearby non-friend player -> "Add Friend" button
