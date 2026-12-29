@@ -1152,6 +1152,7 @@ function disconnectFromFriendsCircle() {
   if (isDisconnectedFromGroup) return;
   isDisconnectedFromGroup = true;
   groupId = null;
+  voicePeers.forEach((_, peerId) => closeVoicePeer(peerId));
   if (disconnectGroupBtn) disconnectGroupBtn.classList.add('hidden');
   if (socket) socket.emit('leave-group');
   showStatus('🔓 Disconnected from friend circle. You can now travel freely!', 3500);
@@ -1244,7 +1245,10 @@ function renderOnlinePlayersList() {
 function appendChatMessage(sender, text) {
   if (!chatMessages) return;
   const div = document.createElement('div');
-  div.innerHTML = `<strong style="color:#f6d365;">${sender}:</strong> `;
+  const name = document.createElement('strong');
+  name.style.color = '#f6d365';
+  name.textContent = `${sender}: `;
+  div.appendChild(name);
   const span = document.createElement('span');
   span.textContent = text;
   div.appendChild(span);
@@ -1355,6 +1359,14 @@ if (socket) {
     if (rp) { scene.remove(rp.mesh); remotePlayers.delete(id); }
     closeVoicePeer(id);
     renderOnlinePlayersList();
+  });
+
+  socket.on('voice-group-reset', ({ peerIds }) => {
+    if (peerIds.includes(socket.id)) {
+      voicePeers.forEach((_, peerId) => closeVoicePeer(peerId));
+    } else {
+      peerIds.forEach(closeVoicePeer);
+    }
   });
 
   // WebRTC Voice Signaling listeners (scoped to room)

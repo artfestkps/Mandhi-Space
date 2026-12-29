@@ -10,7 +10,10 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname)));
+// Only the browser-facing assets should be accessible over HTTP.
+app.use('/src', express.static(path.join(__dirname, 'src')));
+app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+app.get('/style.css', (req, res) => res.sendFile(path.join(__dirname, 'style.css')));
 
 // --- Simple Persistent User Store (data/users.json) ---
 const DATA_DIR = path.join(__dirname, 'data');
@@ -234,6 +237,7 @@ io.on('connection', (socket) => {
     const me = roomPlayers.get(socket.id);
     const other = roomPlayers.get(fromId);
     if (!me || !other) return;
+    io.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id, fromId] });
     const sharedGroup = other.groupId || me.groupId || `grp-${Math.random().toString(36).slice(2, 7)}`;
     me.groupId = sharedGroup;
     other.groupId = sharedGroup;
@@ -243,6 +247,7 @@ io.on('connection', (socket) => {
 
   socket.on('join-room', ({ roomId, groupId, player }) => {
     if (currentRoom && rooms.has(currentRoom)) {
+      socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
       rooms.get(currentRoom).delete(socket.id);
       socket.to(currentRoom).emit('player-left', socket.id);
       socket.leave(currentRoom);
@@ -283,6 +288,7 @@ io.on('connection', (socket) => {
 
   socket.on('leave-group', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
+    socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
     const p = rooms.get(currentRoom).get(socket.id);
     if (p) p.groupId = null;
   });
@@ -465,22 +471,35 @@ io.on('connection', (socket) => {
 
   // --- Milestone 4: Friend-Only WebRTC Voice Chat Signaling (scoped to currentRoom) ---
   socket.on('voice-ready', () => {
-    if (!currentRoom) return;
-    socket.to(currentRoom).emit('voice-peer-ready', { peerId: socket.id });
+    const players = rooms.get(currentRoom);
+    const sender = players?.get(socket.id);
+    if (!sender?.groupId) return;
+    for (const peer of players.values()) {
+      if (peer.id !== socket.id && peer.groupId === sender.groupId) {
+        io.to(peer.id).emit('voice-peer-ready', { peerId: socket.id });
+      }
+    }
   });
 
+  function sameVoiceGroup(to) {
+    const players = rooms.get(currentRoom);
+    const sender = players?.get(socket.id);
+    const peer = players?.get(to);
+    return !!(sender?.groupId && peer && sender.groupId === peer.groupId);
+  }
+
   socket.on('voice-offer', ({ to, sdp }) => {
-    if (!currentRoom || !to) return;
+    if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-offer', { from: socket.id, sdp });
   });
 
   socket.on('voice-answer', ({ to, sdp }) => {
-    if (!currentRoom || !to) return;
+    if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-answer', { from: socket.id, sdp });
   });
 
   socket.on('voice-ice', ({ to, candidate }) => {
-    if (!currentRoom || !to) return;
+    if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-ice', { from: socket.id, candidate });
   });
 
