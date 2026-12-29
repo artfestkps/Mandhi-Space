@@ -1,11 +1,22 @@
-# Supabase account storage setup
+# Mandhi Space on Supabase
 
-This is an initial storage integration, not Supabase Auth. It stores the game's existing account records in Supabase. Existing local JSON accounts are not automatically imported.
+Run supabase-setup.sql once. Existing installs with mandhi_accounts need no additional SQL.
+Set SUPABASE_URL and SUPABASE_SECRET_KEY in the server environment only.
+Use a single game server. Accounts are cached on startup and writes are serialized
+in that process. Multiple replicas or overlapping writers can overwrite each other.
+Group changes use one PostgREST batch per operation.
 
-1. In Supabase, open the SQL Editor and run the contents of `supabase-setup.sql`.
-2. In Render, configure the web service's environment variables:
-   - `SUPABASE_URL`: your project URL.
-   - `SUPABASE_SECRET_KEY`: a Supabase secret API key (`sb_secret_...`), copied directly into Render. Do not commit or share the key.
-3. Deploy or restart the service. It will fail to start if only one variable is set or if Supabase cannot be reached. Without either variable it falls back to local storage, which is temporary on free Render services.
+New email accounts use Supabase Auth when configured. Enable email sign-up
+and set Authentication → URL Configuration → Site URL to the live game URL.
+If email confirmation is enabled, confirm the email and sign in again.
+Existing password accounts keep their existing login. Guests use a private
+browser identifier. Treat guest IDs as credentials. Local development without
+either environment variable uses files and local password verification.
 
-Test sign-up, spending history, restart persistence, and multiple simultaneous players before releasing this publicly. Login sessions remain in server memory and end on restart. Account balances and game payments are still controlled by the client and must not be treated as secure. The game still needs proper Supabase Auth, protected server-side payment logic, and a migration plan for any old accounts.
+Sessions expire after 30 days with up to five saved sessions and one active
+game connection per account. Friend names are visible in the chat panel.
+Unpaid orders persist until payment. Leaving through the exit charges the
+departing diner twice the bill up to their remaining virtual coins.
+History retains the last 30 entries. Never use these balances for real money.
+
+Run node --test for local multiplayer and simulated Supabase restart checks.

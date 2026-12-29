@@ -30,7 +30,6 @@ const container = document.getElementById('game-container');
 const previewContainer = document.getElementById('preview-container');
 const loginScreen = document.getElementById('login-screen');
 const entryGuestBtn = document.getElementById('entry-guest-btn');
-const entryGoogleBtn = document.getElementById('entry-google-btn');
 const entryEmail = document.getElementById('entry-email');
 const entryPassword = document.getElementById('entry-password');
 const entryError = document.getElementById('entry-error');
@@ -462,22 +461,13 @@ placeOrderBtn.onclick = () => {
     showStatus('Please pick at least 1 item from the menu!', 2500);
     return;
   }
-  const total = cart.reduce((s, it) => s + it.price * it.qty, 0);
   const items = [...cart];
   cart = [];
   updateCartUI();
   menuModal.classList.add('hidden');
   openMenuBtn.classList.add('hidden');
   sendWaiterHome();
-  unpaidBill = total;
-  tableOrderStatus = 'cooking';
-
-  if (socket) {
-    socket.emit('place-order', { tableId: currentTableId ?? 0, items, totalBill: total });
-  } else {
-    onOrderCooking({ tableId: currentTableId ?? 0, totalBill: total, waitSeconds: 30 });
-    setTimeout(() => onFoodServed({ tableId: currentTableId ?? 0, totalBill: total }), 30 * 1000);
-  }
+  socket?.emit('place-order', { tableId: currentTableId, items });
 };
 
 function onOrderCooking({ tableId, totalBill, waitSeconds }) {
@@ -499,10 +489,10 @@ function onOrderCooking({ tableId, totalBill, waitSeconds }) {
   }
 }
 
-function onFoodServed({ tableId, totalBill }) {
+function onFoodServed({ tableId, totalBill, count }) {
   if (tableId === currentTableId && cookingInterval) { clearInterval(cookingInterval); cookingInterval = null; }
   const tPos = world.tablePositions[tableId];
-  const seatedCount = world.seats.filter((s) => s.tableId === tableId && s.occupied).length;
+  const seatedCount = count ?? world.seats.filter((s) => s.tableId === tableId && s.occupied).length;
   if (tPos) {
     ensureTablePlates(tableId);
     waiterTarget = { x: tPos[0], z: tPos[1] - 1.6 };
@@ -676,8 +666,7 @@ function startGroupEating(tId) {
 
 eatBtn.onclick = () => {
   const tId = currentTableId ?? 0;
-  if (socket) socket.emit('player-eating', { tableId: tId });
-  startGroupEating(tId);
+  socket?.emit('player-eating', { tableId: tId });
 };
 
 function startHangoutTimer() {
@@ -691,7 +680,7 @@ function startHangoutTimer() {
     if (left <= 0) {
       clearInterval(hangoutInterval);
       hangoutInterval = null;
-      if (unpaidBill > 0) triggerDineAndDashPenalty();
+      if (unpaidBill > 0) showStatus('Hangout finished. Pay at the counter before leaving.');
     } else if (isSeated && tableOrderStatus === 'served') {
       showStatus(`💬 Hangout time: ${m}:${s} — Pay ₹${unpaidBill} at counter before leaving!`);
     }
@@ -709,6 +698,7 @@ function openPaymentModal() {
   const isGroup = lastTableDinerCount >= 2;
   paySplitBtn.classList.toggle('hidden', !isGroup);
   paySpinBtn.classList.toggle('hidden', !isGroup);
+  splitPreview.textContent = '';
   if (isGroup) {
     splitPreview.textContent = `~₹${Math.ceil(unpaidBill / lastTableDinerCount)} each`;
   }
@@ -721,31 +711,30 @@ closePayBtn.onclick = () => {
   paymentModal.classList.add('hidden');
   if (socket) socket.emit('cancel-paying', { tableId: currentTableId ?? 0 });
 };
-paySplitBtn.onclick = () => {
+function pay(mode) {
+  if (!socket?.connected) return showStatus('Reconnecting…');
   paymentModal.classList.add('hidden');
-  if (socket) socket.emit('pay-bill', { tableId: currentTableId ?? 0, mode: 'split' });
-  else onBillPaid({ deducted: unpaidBill, payerName: myNickname });
-};
-payAloneBtn.onclick = () => {
-  paymentModal.classList.add('hidden');
-  if (socket) socket.emit('pay-bill', { tableId: currentTableId ?? 0, mode: 'alone', payerId: socket.id });
-  else onBillPaid({ deducted: unpaidBill, payerName: myNickname });
-};
-paySpinBtn.onclick = () => {
-  const candidates = [{ id: socket?.id || 'local', name: myNickname }];
-  remotePlayers.forEach((rp, id) => {
-    if (rp.inShop && rp.tableId === currentTableId) candidates.push({ id, name: rp.nickname || 'Friend' });
-  });
+  socket.emit('pay-bill', { tableId: currentTableId, mode });
+}
+paySplitBtn.onclick = () => pay('split');
+payAloneBtn.onclick = () => pay('alone');
+paySpinBtn.onclick = () => pay('spin');
+
+function animateWheel(names, winnerIdx, bill) {
+  const candidates = names.map(name => ({ name }));
+  paymentModal.classList.remove('hidden');
+  const buttons = [payAloneBtn, paySpinBtn, paySplitBtn];
+  buttons.forEach(b => b.disabled = true);
   spinWheelArea.classList.remove('hidden');
   const ctx = spinCanvas.getContext('2d');
   const colors = ['#e67e22', '#2ecc71', '#3498db', '#9b59b6', '#e74c3c', '#f1c40f'];
   const slice = (Math.PI * 2) / candidates.length;
-  let angle = 0;
-  let speed = 0.45 + Math.random() * 0.2;
+  const target = 10 * Math.PI - Math.PI / 2 - (winnerIdx + 0.5) * slice;
+  const start = performance.now();
 
   const spinLoop = () => {
-    angle += speed;
-    speed *= 0.97;
+    const progress = Math.min(1, (performance.now() - start) / 2200);
+    const angle = target * (1 - (1 - progress) ** 3);
     ctx.clearRect(0, 0, 220, 220);
     candidates.forEach((c, i) => {
       ctx.beginPath();
@@ -766,30 +755,18 @@ paySpinBtn.onclick = () => {
     ctx.beginPath();
     ctx.moveTo(100, 4); ctx.lineTo(120, 4); ctx.lineTo(110, 22); ctx.fill();
 
-    if (speed > 0.01) {
+    if (progress < 1) {
       requestAnimationFrame(spinLoop);
     } else {
-      const winnerIdx = Math.floor(Math.random() * candidates.length);
       const chosen = candidates[winnerIdx];
-      spinResult.textContent = `🎉 ${chosen.name} pays ₹${unpaidBill}!`;
+      spinResult.textContent = `🎉 ${chosen.name} paid ₹${bill}!`;
       setTimeout(() => {
         paymentModal.classList.add('hidden');
-        if (socket) socket.emit('pay-bill', { tableId: currentTableId ?? 0, mode: 'spin', payerId: chosen.id });
-        else onBillPaid({ deducted: unpaidBill, payerName: chosen.name });
+        buttons.forEach(b => b.disabled = false);
       }, 1500);
     }
   };
   spinLoop();
-};
-
-function onBillPaid({ deducted, mode, payerName }) {
-  balance = Math.max(0, balance - deducted);
-  updateBalanceUI();
-  saveHistoryEntry(deducted, mode || 'paid');
-  unpaidBill = 0;
-  tableOrderStatus = 'paid';
-  if (hangoutInterval) { clearInterval(hangoutInterval); hangoutInterval = null; }
-  showStatus(`✅ Paid ₹${deducted} (${payerName})! Safe to leave.`, 4500);
 }
 
 // --- Dine-and-Dash Alarm & 2x Penalty ---
@@ -813,19 +790,6 @@ function playAlarmSiren() {
   } catch {}
 }
 
-function triggerDineAndDashPenalty() {
-  const penalty = unpaidBill * 2;
-  balance = Math.max(0, balance - penalty);
-  updateBalanceUI();
-  saveHistoryEntry(penalty, 'penalty_2x');
-  unpaidBill = 0;
-  tableOrderStatus = 'paid';
-  playAlarmSiren();
-  alarmOverlay.classList.remove('hidden');
-  showStatus(`🚨 ALARM! Left without paying — 2x Penalty ₹${penalty} deducted!`, 4500);
-  setTimeout(() => alarmOverlay.classList.add('hidden'), 1800);
-}
-
 // --- Milestone 4: Accounts & Order History ---
 let authToken = localStorage.getItem('mandi_auth_token') || null;
 let currentUser = null;
@@ -837,13 +801,14 @@ function renderHistory(history = []) {
 
 function applySignedInUser(user) {
   currentUser = user;
-  const isGuestUser = String(user.email || '').startsWith('guest-');
+  socket?.emit('authenticate', { token: authToken });
+  const isGuestUser = user.isGuest;
   balance = Number.isFinite(user.balance) ? user.balance : 10000;
   updateBalanceUI();
   accountBtn_label(isGuestUser ? 'Playing as Guest' : `Signed in as ${user.email}`);
   updateUserLabelBadge(user);
   accountStatusText.textContent = isGuestUser
-    ? 'Playing as Guest — Sign in below to link Email or Google!'
+    ? 'Playing as Guest — Sign in to switch accounts.'
     : `Signed in as ${user.email}`;
   authFormArea.classList.toggle('hidden', !isGuestUser);
   accountSignedInArea.classList.remove('hidden');
@@ -855,24 +820,6 @@ function applySignedInUser(user) {
   renderHistory(user.history || []);
 }
 
-async function saveHistoryEntry(amount, mode) {
-  if (!authToken) return;
-  try {
-    const res = await fetch('/api/history/add', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-      body: JSON.stringify({ balance, entry: { shop: currentCity.openShop.name, amount, mode } })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.user) {
-        currentUser = data.user;
-        renderHistory(data.user.history || []);
-      }
-    }
-  } catch {}
-}
-
 function openCustomizerScreen() {
   loginScreen.classList.add('hidden');
   const savedAvatar = localStorage.getItem('mandi_avatar_config');
@@ -880,7 +827,8 @@ function openCustomizerScreen() {
     try {
       const parsed = JSON.parse(savedAvatar);
       if (parsed.nickname) {
-        Object.assign(avatarConfig, parsed);
+        const { nickname, ...look } = parsed;
+        Object.assign(avatarConfig, look);
         document.getElementById('nickname-input').value = parsed.nickname;
         spawnLocalPlayer(parsed.nickname);
         return;
@@ -949,11 +897,6 @@ async function handleEntryAuth(endpoint) {
 entryGuestBtn.onclick = handleGuestEntry;
 entryLoginBtn.onclick = () => handleEntryAuth('/api/auth/login');
 entryRegisterBtn.onclick = () => handleEntryAuth('/api/auth/register');
-entryGoogleBtn.onclick = () => {
-  entryError.textContent = 'Google Sign-In needs a Firebase/Google Client ID. Use Guest or Email for now!';
-  entryError.classList.remove('hidden');
-};
-
 // Auto-restore saved account (Email OR Guest) without re-login!
 if (authToken) {
   fetch('/api/auth/me', { headers: { Authorization: `Bearer ${authToken}` } })
@@ -979,7 +922,7 @@ function accountBtn_label(txt) {
 
 function updateUserLabelBadge(user) {
   if (!userLabelBadge) return;
-  const isGuestUser = !user || String(user.email || '').startsWith('guest-');
+  const isGuestUser = !user || user.isGuest;
   userLabelBadge.textContent = isGuestUser ? '👤 Guest' : `👤 ${user.nickname || user.email}`;
 }
 
@@ -1067,8 +1010,7 @@ async function handleAuth(endpoint) {
     }
     authToken = data.token;
     localStorage.setItem('mandi_auth_token', authToken);
-    applySignedInUser(data.user);
-    showStatus(`👋 Welcome back, ${data.user.nickname}! Balance synced.`, 3000);
+    location.reload();
   } catch {
     authError.textContent = 'Network error. Please try again.';
     authError.classList.remove('hidden');
@@ -1077,15 +1019,13 @@ async function handleAuth(endpoint) {
 
 loginBtn.onclick = () => handleAuth('/api/auth/login');
 registerBtn.onclick = () => handleAuth('/api/auth/register');
-logoutBtn.onclick = () => {
-  authToken = null;
-  currentUser = null;
-  localStorage.removeItem('mandi_auth_token');
-  accountBtn_label('Playing as Guest');
-  updateUserLabelBadge(null);
-  accountStatusText.textContent = 'Playing as Guest — Sign in to save ₹ balance & history';
-  authFormArea.classList.remove('hidden');
-  accountSignedInArea.classList.add('hidden');
+logoutBtn.onclick = async () => {
+  try {
+    const response = await fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + authToken } });
+    if (!response.ok) throw Error();
+    localStorage.removeItem('mandi_auth_token');
+    location.reload();
+  } catch { showStatus('Could not sign out. Try again.', 3000); }
 };
 
 // --- Milestone 4: Friend-Only WebRTC Voice Chat (scoped to roomId) ---
@@ -1110,6 +1050,7 @@ function getOrCreatePeer(peerId) {
   audioEl.autoplay = true;
   document.body.appendChild(audioEl);
 
+  if (!localAudioStream) pc.addTransceiver('audio', { direction: 'recvonly' });
   if (localAudioStream) {
     localAudioStream.getTracks().forEach((t) => pc.addTrack(t, localAudioStream));
   }
@@ -1126,7 +1067,15 @@ function getOrCreatePeer(peerId) {
   return pc;
 }
 
+function stopMicrophone() {
+  localAudioStream?.getTracks().forEach(track => track.stop());
+  localAudioStream = null;
+  micMuted = true;
+  micBtn.textContent = '🔇 Mic Off';
+  micBtn.classList.remove('mic-on');
+}
 micBtn.onclick = async () => {
+  if (!groupId) return showStatus('Join a friend circle first.', 3000);
   if (!localAudioStream) {
     try {
       localAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1172,6 +1121,7 @@ function disconnectFromFriendsCircle() {
   if (isDisconnectedFromGroup) return;
   isDisconnectedFromGroup = true;
   groupId = null;
+  stopMicrophone();
   voicePeers.forEach((_, peerId) => closeVoicePeer(peerId));
   if (disconnectGroupBtn) disconnectGroupBtn.classList.add('hidden');
   if (socket) socket.emit('leave-group');
@@ -1188,11 +1138,7 @@ inviteBtn.onclick = async () => {
     isDisconnectedFromGroup = false;
     if (disconnectGroupBtn) disconnectGroupBtn.classList.remove('hidden');
     if (socket && playerMesh) {
-      socket.emit('join-room', {
-        roomId,
-        groupId,
-        player: { nickname: myNickname, ...avatarConfig }
-      });
+      socket.emit('create-circle', { groupId });
     }
   }
   const link = `${window.location.origin}/?city=${selectedCityId}&group=${groupId}`;
@@ -1242,7 +1188,13 @@ let pendingFriendFromId = null;
 function renderOnlinePlayersList() {
   if (!onlinePlayersList) return;
   onlinePlayersList.innerHTML = '';
-  if (remotePlayers.size === 0) {
+  if (currentUser?.friends?.length) {
+    const saved = document.createElement('div');
+    saved.textContent = 'Friends · ' + currentUser.friends.join(', ');
+    saved.style.cssText = 'width:100%;color:#f6d365;overflow-wrap:anywhere';
+    onlinePlayersList.append(saved);
+  }
+  if (!remotePlayers.size && !currentUser?.friends?.length) {
     onlinePlayersList.innerHTML = '<span style="font-size:10px;color:#8ab09d;">No other players online in this city yet</span>';
     return;
   }
@@ -1309,12 +1261,60 @@ if (friendAcceptBtn) {
 }
 if (friendDeclineBtn) {
   friendDeclineBtn.onclick = () => {
+    socket?.emit('friend-decline', { fromId: pendingFriendFromId });
     friendReqPopup?.classList.add('hidden');
     pendingFriendFromId = null;
   };
 }
 
 if (socket) {
+  socket.on('disconnect', reason => {
+    voicePeers.forEach((_, id) => closeVoicePeer(id));
+    localAudioStream?.getTracks().forEach(track => track.stop());
+    localAudioStream = null;
+    if (!playerMesh) {
+      if (currentUser && reason === 'transport close') socket.once('connect', () => location.reload());
+      return;
+    }
+    if (reason === 'io server disconnect') showStatus('Session ended. Reload to play on this tab.');
+    else {
+      showStatus('Connection lost. Restoring your game…');
+      socket.once('connect', () => location.reload());
+    }
+  });
+  socket.on('login-required', () => {
+    socket.disconnect();
+    showStatus('Session expired. Reload to sign in.');
+  });
+  socket.on('restore-city', city => location.replace('/?city=' + city + '&room=' + city + '-public'));
+  socket.on('account-sync', user => {
+    currentUser = user;
+    balance = user.balance;
+    updateBalanceUI();
+    renderHistory(user.history);
+    renderOnlinePlayersList();
+  });
+  socket.on('bill-restored', ({ tableId, totalBill, count }) => {
+    currentTableId = tableId;
+    unpaidBill = totalBill;
+    lastTableDinerCount = count;
+    tableOrderStatus = 'served';
+    showStatus('Your table has an open bill of ₹' + totalBill + '. Return to the restaurant to pay.', 8000);
+  });
+  socket.on('game-error', ({ message }) => {
+    paymentModal.classList.add('hidden');
+    if (isSeated && !unpaidBill && isLeader) openMenuBtn.classList.remove('hidden');
+    showStatus(message, 5000);
+  });
+  socket.on('seat-rejected', ({ seatId }) => {
+    if (currentSeatId !== seatId) return;
+    currentTableId = savedTable;
+    isSeated = false;
+    currentSeatId = -1;
+    world.seats[seatId].occupied = false;
+    playerMesh.position.y = 0;
+    showStatus('This seat or table is reserved. Choose another seat.', 3000);
+  });
   socket.emit('register-visitor', { visitorId });
 
   socket.on('public-chat-msg', ({ nickname, text }) => {
@@ -1383,6 +1383,7 @@ if (socket) {
 
   socket.on('voice-group-reset', ({ peerIds }) => {
     if (peerIds.includes(socket.id)) {
+      stopMicrophone();
       voicePeers.forEach((_, peerId) => closeVoicePeer(peerId));
     } else {
       peerIds.forEach(closeVoicePeer);
@@ -1392,6 +1393,7 @@ if (socket) {
   // WebRTC Voice Signaling listeners (scoped to room)
   socket.on('voice-peer-ready', async ({ peerId }) => {
     try {
+      if (!groupId || remotePlayers.get(peerId)?.groupId !== groupId) return;
       const pc = getOrCreatePeer(peerId);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -1401,6 +1403,7 @@ if (socket) {
 
   socket.on('voice-offer', async ({ from, sdp }) => {
     try {
+      if (!groupId || remotePlayers.get(from)?.groupId !== groupId) return;
       const pc = getOrCreatePeer(from);
       await pc.setRemoteDescription(new RTCSessionDescription(sdp));
       const answer = await pc.createAnswer();
@@ -1425,10 +1428,11 @@ if (socket) {
 
   socket.on('shop-enter-ok', () => enterEmaaratShop());
   socket.on('shop-full', () => {
+    setTimeout(() => { enteringShopLock = false; }, 3000);
     locationBadge.textContent = '🚫 Shop is Full (30/30) — Please Wait!';
   });
   socket.on('car-ride-started', ({ slotIndex }) => {
-    if (!isDisconnectedFromGroup) beginCarRide(slotIndex);
+    beginCarRide(slotIndex);
   });
   socket.on('seat-updated', ({ seatId, occupied, tableId, playerId }) => {
     const remote = remotePlayers.get(playerId);
@@ -1443,7 +1447,13 @@ if (socket) {
       }
     }
   });
-  socket.on('leader-changed', ({ leaderId }) => {
+  socket.on('leader-changed', ({ leaderId, peers, group }) => {
+    if (groupId !== group) stopMicrophone();
+    groupId = group;
+    disconnectGroupBtn?.classList.toggle('hidden', !group);
+    remotePlayers.forEach((rp, id) => { rp.groupId = peers.includes(id) ? group : null; });
+    voicePeers.forEach((_, id) => { if (!peers.includes(id)) closeVoicePeer(id); });
+    renderOnlinePlayersList();
     // Solo players (no friend group) are always their own leader!
     isLeader = !socket || !groupId || leaderId === socket.id;
     if (isSeated && (tableOrderStatus === 'idle' || tableOrderStatus === 'paid')) {
@@ -1467,6 +1477,8 @@ if (socket) {
     }
   });
   socket.on('order-cooking', (d) => {
+    currentTableId = d.tableId;
+    lastTableDinerCount = d.count;
     if (d.tableId === currentTableId) openMenuBtn.classList.add('hidden');
     onOrderCooking(d);
   });
@@ -1488,10 +1500,8 @@ if (socket) {
     showStatus(`💳 ${pName} is already paying, please wait...`, 3000);
   });
   socket.on('group-penalty', ({ tableId, penalty }) => {
-    if (tableId === currentTableId && unpaidBill > 0) {
-      balance = Math.max(0, balance - penalty);
-      updateBalanceUI();
-      saveHistoryEntry(penalty, 'penalty_2x');
+    if (tableId === currentTableId) {
+
       unpaidBill = 0;
       tableOrderStatus = 'paid';
       playAlarmSiren();
@@ -1500,8 +1510,13 @@ if (socket) {
       setTimeout(() => alarmOverlay.classList.add('hidden'), 1800);
     }
   });
-  socket.on('bill-paid', (d) => onBillPaid(d));
-  socket.on('table-paid', ({ tableId, bill, payerName }) => {
+  socket.on('table-paid', ({ tableId, bill, payerName, mode, names, winnerIndex }) => {
+    if (cookingInterval) clearInterval(cookingInterval);
+    if (eatInterval) clearInterval(eatInterval);
+    if (playerMesh?.userData.rightArm) playerMesh.userData.rightArm.rotation.x = 0;
+    if (playerMesh) removeChestPieceFromHand(playerMesh);
+    grabChestBtn.classList.add('hidden');
+    eatBtn.classList.add('hidden');
     if (tableId !== currentTableId) return;
     unpaidBill = 0;
     payingUserId = null;
@@ -1514,6 +1529,12 @@ if (socket) {
       world.interiorGroup.remove(tableVessels.get(tableId));
       tableVessels.delete(tableId);
     }
+    if (isSeated && isLeader) openMenuBtn.classList.remove('hidden');
+    if (mode === 'spin' && inShop) {
+      payBillAmount.textContent = '₹' + bill;
+      animateWheel(names, winnerIndex, bill);
+    }
+    if (mode === 'penalty_2x' && !inShop) return;
     showStatus(`✅ Table bill ₹${bill} paid by ${payerName}!`, 4000);
   });
 }
@@ -1752,6 +1773,10 @@ const cityTravelText = document.getElementById('city-travel-text');
 const cityTravelSub = document.getElementById('city-travel-sub');
 
 function switchCityWithTransition(nextCityId) {
+  if (unpaidBill) {
+    cityModal.classList.add('hidden');
+    return showStatus('Please pay before changing cities.', 3500);
+  }
   if (!CITIES[nextCityId] || nextCityId === selectedCityId) {
     cityModal?.classList.add('hidden');
     return;
@@ -1917,9 +1942,6 @@ function enterEmaaratShop() {
 }
 
 function exitShopToOutside() {
-  if (!socket && unpaidBill > 0) {
-    triggerDineAndDashPenalty();
-  }
   if (socket && payingUserId === socket.id) {
     socket.emit('cancel-paying', { tableId: currentTableId ?? 0 });
   }
@@ -1989,6 +2011,7 @@ function updateJoy(t) {
   joyInput.x = dx / maxR; joyInput.y = dy / maxR;
 }
 
+let savedTable = null;
 let currentSeatId = -1;
 let nearbyStrangerId = null;
 contextBtn.onclick = () => {
@@ -2038,6 +2061,12 @@ contextBtn.onclick = () => {
     isSeated = true;
     currentSeatId = seatIdx;
     const s = world.seats[seatIdx];
+    if (unpaidBill && currentTableId !== s.tableId) {
+      isSeated = false;
+      currentSeatId = -1;
+      return showStatus('Settle your table bill first.', 3000);
+    }
+    savedTable = currentTableId;
     currentTableId = s.tableId;
     s.occupied = true;
     if (socket) socket.emit('seat-update', { seatId: seatIdx, occupied: true, tableId: s.tableId });
@@ -2163,7 +2192,7 @@ function animate() {
     }
 
     // Only emit player-move when position/rotation actually changed, max ~10/sec (cuts bandwidth ~90%)
-    if (socket && playerMesh) {
+    if (socket?.connected && playerMesh) {
       const now = performance.now();
       const last = playerMesh.userData.lastNet || { t: 0, x: 999, y: 999, z: 999, r: 999, s: null };
       const moved =

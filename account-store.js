@@ -6,6 +6,7 @@ function configured() { return Boolean(url && key); }
 
 async function request(path, options = {}) {
   const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/${path}`, {
+    signal: AbortSignal.timeout(15000),
     ...options,
     headers: {
       apikey: key,
@@ -48,4 +49,25 @@ async function create(accountId, account) {
   });
 }
 
-module.exports = { configured, load, save, create };
+// One PostgREST statement for every participant, including split payments.
+async function saveBatch(records) {
+  return request('mandhi_accounts?on_conflict=account_id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(Object.entries(records).map(([account_id, account_data]) => ({ account_id, account_data })))
+  });
+}
+
+async function signIn(email, password, register) {
+  const endpoint = register ? 'signup' : 'token?grant_type=password';
+  const response = await fetch(url.replace(/\/$/, '') + '/auth/v1/' + endpoint, {
+    method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }), signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error('Sign-in failed');
+  const data = await response.json();
+  if (!data.access_token || !data.user?.id || data.user.email?.toLowerCase() !== email) return null;
+  return data.user.id;
+}
+
+module.exports = { configured, load, save, create, saveBatch, signIn };

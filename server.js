@@ -17,12 +17,12 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.get('/style.css', (req, res) => res.sendFile(path.join(__dirname, 'style.css')));
 
 // --- Simple Persistent User Store (data/users.json) ---
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.MANDHI_DATA_DIR || path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let users = Object.create(null); // email -> { email, passwordHash, salt, nickname, balance, history }
-const sessions = new Map(); // token -> email
+const sessions = new Map();
 const accountCreations = new Set();
 let cities = null;
 
@@ -61,62 +61,96 @@ async function createUser(id, user) {
   }
 }
 
+// Single game instance. Serialize changes so a friend update cannot overwrite a payment.
+let writes = Promise.resolve();
+function change(ids, mutate) {
+  const op = writes.then(async () => {
+    const records = Object.create(null);
+    for (const id of new Set(ids)) {
+      if (!users[id]) throw Error('Missing account');
+      records[id] = structuredClone(users[id]);
+    }
+    mutate(records);
+    if (accountStore.configured()) await accountStore.saveBatch(records);
+    else {
+      fs.writeFileSync(USERS_FILE + '.tmp', JSON.stringify({ ...users, ...records }));
+      fs.renameSync(USERS_FILE + '.tmp', USERS_FILE);
+    }
+    Object.assign(users, records);
+  });
+  writes = op.catch(() => {});
+  return op;
+}
+
+const digest = token => crypto.createHash('sha256').update(token).digest('hex');
+function identify(token) {
+  if (typeof token !== 'string' || token.length !== 48) return;
+  const hash = digest(token);
+  const id = sessions.get(hash);
+  if (id && users[id]?.sessions?.some(s => s.hash === hash && s.until > Date.now())) return id;
+}
+
+async function issue(id, res) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const hash = digest(token);
+  try {
+    await change([id], rows => {
+      const u = rows[id];
+      u.sessions = [{ hash, until: Date.now() + 30 * 86400000 },
+        ...(u.sessions || []).filter(s => s.until > Date.now()).slice(0, 4)];
+    });
+    sessions.set(hash, id);
+    res.json({ token, guestId: users[id].isGuest ? id : undefined, user: sanitizeUser(users[id]) });
+  } catch { res.status(503).json({ error: 'Could not save session. Please retry.' }); }
+}
+
 function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 32).toString('hex');
 }
 
 function sanitizeUser(u) {
   return {
-    email: u.email,
+    email: u.email, isGuest: !!u.isGuest,
+    friends: (u.friends || []).map(id => users[id]?.nickname || 'Friend'),
     nickname: u.nickname,
     balance: u.balance,
     history: u.history || []
   };
 }
 
-app.post('/api/auth/register', async (req, res) => {
+app.post(['/api/auth/login', '/api/auth/register'], async (req, res) => {
+  const register = req.path.endsWith('register');
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const nickname = String(req.body?.nickname || 'Player').trim().slice(0, 16) || 'Player';
-  if (!email || email.length > 254 || !email.includes('@')) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (password.length < 4 || password.length > 1024) return res.status(400).json({ error: 'Password must be between 4 and 1024 characters.' });
-  if (users[email]) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
-
-  const salt = crypto.randomBytes(16).toString('hex');
-  const newUser = {
-    email,
-    salt,
-    passwordHash: hashPassword(password, salt),
-    nickname,
-    balance: 10000,
-    history: []
-  };
-  try { await createUser(email, newUser); } catch (err) {
-    if (err.status === 409) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
-    console.error('Account save failed:', err.message);
-    return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
-  }
-
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, email);
-  res.json({ token, user: sanitizeUser(users[email]) });
-});
-
-app.post('/api/auth/login', (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const u = users[email];
-  if (!u || u.isGuest || !u.salt || !u.passwordHash || password.length > 1024 || hashPassword(password, u.salt) !== u.passwordHash) {
+  if (!/^[^@\s]+@[^@\s]+$/.test(email) || email.length > 254 || password.length > 1024 ||
+      (register && password.length < 8)) return res.status(400).json({ error: 'Enter a valid email and use at least 8 characters for new passwords.' });
+  const old = users[email];
+  if (register && old) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
+  let credentials;
+  if (accountStore.configured() && !old?.passwordHash) {
+    let authId;
+    try { authId = await accountStore.signIn(email, password, register); }
+    catch { return res.status(401).json({ error: 'Check your email, password and confirmation status, then retry.' }); }
+    if (!authId) return res.status(403).json({ error: 'Confirm your email, then return here to sign in.' });
+    if (old && old.authId !== authId) return res.sendStatus(403);
+    credentials = { authId };
+  } else if (register) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    credentials = { salt, passwordHash: hashPassword(password, salt) };
+  } else if (!old?.salt || hashPassword(password, old.salt) !== old.passwordHash) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, email);
-  res.json({ token, user: sanitizeUser(u) });
+  if (!old) {
+    try { await createUser(email, { email, ...credentials, nickname, balance: 10000, history: [] }); }
+    catch { return res.status(409).json({ error: 'Could not create account. Try signing in again.' }); }
+  }
+  return issue(email, res);
 });
 
 app.post('/api/auth/guest', async (req, res) => {
   const existingId = String(req.body?.guestId || '').trim().toLowerCase();
-  const key = /^guest-[a-f0-9]{16}$|^guest-[a-f0-9]{64}$/.test(existingId) ? existingId : `guest-${crypto.randomBytes(32).toString('hex')}`;
+  const key = users[existingId]?.isGuest && /^guest-[a-f0-9]{16}$|^guest-[a-f0-9]{64}$/.test(existingId) ? existingId : `guest-${crypto.randomBytes(32).toString('hex')}`;
   if (!users[key]) {
     const newUser = {
       email: key,
@@ -130,47 +164,30 @@ app.post('/api/auth/guest', async (req, res) => {
       return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
     }
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, key);
-  res.json({ token, guestId: key, user: sanitizeUser(users[key]) });
+  return issue(key, res);
 });
 
 app.get('/api/auth/me', (req, res) => {
-  const token = req.headers.authorization?.replace('Bearer ', '');
-  const email = token && sessions.get(token);
-  if (!email || !users[email]) return res.status(401).json({ error: 'Not signed in.' });
-  res.json({ user: sanitizeUser(users[email]) });
+  const id = identify(req.headers.authorization?.replace('Bearer ', ''));
+  if (!id) return res.status(401).json({ error: 'Not signed in.' });
+  res.json({ user: sanitizeUser(users[id]) });
 });
 
-app.post('/api/history/add', async (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
   const token = req.headers.authorization?.replace('Bearer ', '');
-  const email = token && sessions.get(token);
-  if (!email || !users[email]) return res.status(401).json({ error: 'Not signed in.' });
-
-  const u = { ...users[email], history: [...(users[email].history || [])] };
-  const newBalance = Number(req.body?.balance);
-  if (Number.isFinite(newBalance) && newBalance >= 0) u.balance = newBalance;
-
-  if (req.body?.entry) {
-    u.history = u.history || [];
-    u.history.unshift({
-      date: new Date().toLocaleString('en-IN'),
-      shop: req.body.entry.shop || 'Emaarat Yemeni Mandi',
-      amount: Number(req.body.entry.amount) || 0,
-      mode: req.body.entry.mode || 'paid'
-    });
-    u.history = u.history.slice(0, 30);
+  const id = identify(token);
+  if (id) {
+    const hash = digest(token);
+    try { await change([id], rows => { rows[id].sessions = rows[id].sessions.filter(s => s.hash !== hash); }); }
+    catch { return res.sendStatus(503); }
+    sessions.delete(hash);
+    for (const client of io.sockets.sockets.values()) if (client.data.token === token) client.disconnect();
   }
-  try { await saveUser(email, u); } catch (err) {
-    console.error('History save failed:', err.message);
-    return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
-  }
-  users[email] = u;
-  res.json({ user: sanitizeUser(u) });
+  res.sendStatus(204);
 });
 
 const rooms = new Map(); // roomId -> Map<socketId, playerState>
-const roomTables = new Map(); // roomId -> Map<tableId, tableState>
+const roomTables = new Map(); // city:table -> open order
 const MAX_SHOP_CAPACITY = 30;
 
 function updateGroupLeaders(roomId) {
@@ -180,26 +197,80 @@ function updateGroupLeaders(roomId) {
     const leader = player.groupId
       ? Array.from(players.values()).find((other) => other.groupId === player.groupId)
       : player;
-    io.to(player.id).emit('leader-changed', { leaderId: leader.id });
+    const peers = [...players.values()].filter(p => player.groupId && p.groupId === player.groupId).map(p => p.id);
+    io.to(player.id).emit('leader-changed', { leaderId: leader.id, peers, group: player.groupId });
   }
 }
 
-function getTableState(roomId, tableId) {
-  if (!roomTables.has(roomId)) roomTables.set(roomId, new Map());
-  const tables = roomTables.get(roomId);
-  if (!tables.has(tableId)) {
-    tables.set(tableId, {
-      orderItems: [],
-      totalBill: 0,
-      status: 'idle', // idle | cooking | served | paid
-      chestWinnerId: null,
-      chestWinnerName: null,
-      payingUserId: null,
-      payingUserName: null,
-      timerHandle: null
+const bills = new Map(); // account -> shared order, independent of socket/seat changes
+const active = new Map();
+function sendBill(t, name, payload) {
+  for (const id of t.ids) active.get(id)?.emit(name, { tableId: t.tableId, ...payload });
+}
+function unlock(t) {
+  clearTimeout(t.lockTimer);
+  t.lock = null;
+  sendBill(t, 'paying-status', { payingUserId: null });
+}
+
+async function settle(t, id, mode) {
+  if (!t || t.busy || !t.ids.includes(id)) return;
+  t.busy = true;
+  const penalty = mode === 'penalty_2x';
+  const payer = mode === 'spin' ? t.ids[crypto.randomInt(t.ids.length)] : id;
+  const payers = mode === 'split' ? t.ids : [payer];
+  const amount = t.totalBill * (penalty ? 2 : 1);
+  try {
+    await change(t.ids, rows => {
+      for (const key of t.ids) {
+        if (rows[key].pending?.id !== t.id) throw Error('Order changed');
+        delete rows[key].pending;
+      }
+      payers.forEach((key, index) => {
+        const u = rows[key];
+        const share = Math.floor(amount / payers.length) + Number(index < amount % payers.length);
+        if (!penalty && u.balance < share) throw Error('Insufficient coins');
+        const debit = Math.min(u.balance, share);
+        u.balance -= debit;
+        u.history = [{ date: new Date().toLocaleString('en-IN'), shop: t.shop, amount: debit, mode, order: t.id },
+          ...(u.history || [])].slice(0, 30);
+      });
     });
+  } catch (err) {
+    t.busy = false;
+    unlock(t);
+    if (!penalty && t.exited) return settle(t, t.exited, 'penalty_2x');
+    sendBill(t, 'game-error', { message: err.message === 'Insufficient coins' ? 'Insufficient coins. Choose another payment method.' : 'Payment could not be saved. Please retry.' });
+    return;
   }
-  return tables.get(tableId);
+  clearTimeout(t.timer);
+  clearTimeout(t.lockTimer);
+  if (roomTables.get(t.key) === t) roomTables.delete(t.key);
+  for (const key of t.ids) {
+    bills.delete(key);
+    active.get(key)?.emit('account-sync', sanitizeUser(users[key]));
+  }
+  if (penalty) active.get(id)?.emit('group-penalty', { tableId: t.tableId, penalty: users[id].history[0].amount });
+  sendBill(t, 'table-paid', { mode, bill: t.totalBill, payerName: mode === 'split' ? 'Everyone' : t.names[t.ids.indexOf(payer)],
+    winnerIndex: t.ids.indexOf(payer), names: t.names });
+}
+
+function releaseVacantTable(t) {
+  if (!t || t.busy || t.ready > Date.now() || roomTables.get(t.key) !== t) return;
+  const players = rooms.get(t.room);
+  if (!t.ids.some(id => players?.get(active.get(id)?.id)?.inShop)) roomTables.delete(t.key);
+}
+
+function remember(order) {
+  const t = { ...order };
+  // Unattended bills remain payable without reserving a physical table forever.
+  if (order.ready > Date.now()) roomTables.set(t.key, t);
+  for (const id of t.ids) bills.set(id, t);
+  if (order.ready > Date.now()) t.timer = setTimeout(() => {
+    sendBill(t, 'food-served', { totalBill: t.totalBill, count: t.ids.length });
+    releaseVacantTable(t);
+  }, t.ready - Date.now());
+  return t;
 }
 
 const uniqueVisitors = new Set();
@@ -215,7 +286,7 @@ app.get('/api/admin/stats', (req, res) => {
     else inCherpulassery += roomMap.size;
   });
   const allUsers = Object.values(users);
-  const guestUsersCount = allUsers.filter((u) => u.isGuest || String(u.email).startsWith('guest-')).length;
+  const guestUsersCount = allUsers.filter(u => u.isGuest).length;
   const registeredUsersCount = allUsers.length - guestUsersCount;
 
   res.json({
@@ -244,12 +315,57 @@ io.on('connection', (socket) => {
   uniqueVisitors.add(ip);
   let currentRoom = null;
 
-  socket.on('register-visitor', ({ visitorId }) => {
+  let account;
+  const me = () => rooms.get(currentRoom)?.get(socket.id);
+  const fail = message => socket.emit('game-error', { message });
+  // Validate at dispatch time: several packets may arrive in one transport frame.
+  function onGame(event, handler) {
+    socket.on(event, arg => {
+      if (arg !== undefined && (!arg || typeof arg !== 'object')) return;
+      if (!account || identify(socket.data.token) !== account) return socket.emit('login-required');
+      return handler(arg);
+    });
+  }
+  socket.on('authenticate', data => {
+    const token = data?.token;
+    const id = identify(token);
+    if (!id || (account && account !== id)) return socket.emit('login-required');
+    const previous = active.get(id);
+    if (previous && previous !== socket) previous.disconnect();
+    socket.data.token = token;
+    account = id;
+    active.set(id, socket);
+    socket.emit('account-sync', sanitizeUser(users[id]));
+  });
+
+  function releaseSeat() {
+    const p = me();
+    if (!p?.isSeated) return;
+    socket.to(currentRoom).emit('seat-updated', { seatId: p.seatId, occupied: false, playerId: socket.id, tableId: null });
+    p.isSeated = false;
+    p.seatId = p.tableId = null;
+  }
+  function leave() {
+    releaseSeat();
+    const t = bills.get(account);
+    if (t?.lock === socket.id && !t.busy) unlock(t);
+    if (!currentRoom) return;
+    const players = rooms.get(currentRoom);
+    players.delete(socket.id);
+    releaseVacantTable(t);
+    socket.to(currentRoom).emit('player-left', socket.id);
+    socket.leave(currentRoom);
+    updateGroupLeaders(currentRoom);
+    if (!players.size) rooms.delete(currentRoom);
+  }
+
+  socket.on('register-visitor', data => {
+    const visitorId = typeof data?.visitorId === "string" && data.visitorId.slice(0, 64);
     if (visitorId) uniqueVisitors.add(`vid:${visitorId}`);
   });
 
   // Public chat within the current city room
-  socket.on('public-chat', ({ text }) => {
+  onGame('public-chat', ({ text } = {}) => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     const clean = String(text || '').trim().slice(0, 140);
     if (!clean) return;
@@ -262,7 +378,7 @@ io.on('connection', (socket) => {
   });
 
   // Friend request system for non-friends
-  socket.on('friend-request', ({ toId }) => {
+  onGame('friend-request', ({ toId } = {}) => {
     if (!currentRoom || !rooms.has(currentRoom) || !toId) return;
     const fromP = rooms.get(currentRoom).get(socket.id);
     const target = io.sockets.sockets.get(toId);
@@ -275,30 +391,37 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('friend-accept', ({ fromId }) => {
-    if (!currentRoom || !rooms.has(currentRoom) || !fromId) return;
-    const roomPlayers = rooms.get(currentRoom);
-    const me = roomPlayers.get(socket.id);
-    const other = roomPlayers.get(fromId);
-    if (!me || !other || !socket.data.friendRequests?.delete(fromId)) return;
+  onGame('friend-decline', ({ fromId } = {}) => socket.data.friendRequests?.delete(fromId));
+  onGame('friend-accept', async ({ fromId } = {}) => {
+    const other = rooms.get(currentRoom)?.get(fromId);
+    const self = me();
+    const peer = io.sockets.sockets.get(fromId);
+    if (!other || !self || !peer || !socket.data.friendRequests?.delete(fromId)) return;
+    const id = identify(peer.data.token);
+    if (!id || id === account) return;
+    try {
+      await change([account, id], rows => {
+        for (const [key, friend, name] of [[account, id, self.nickname], [id, account, other.nickname]]) {
+          rows[key].friends = [...new Set([...(rows[key].friends || []), friend])];
+          rows[key].nickname = name;
+        }
+      });
+    } catch { return fail('Friendship could not be saved. Please retry.'); }
+    for (const key of [account, id]) active.get(key)?.emit('account-sync', sanitizeUser(users[key]));
+    if (me() !== self || rooms.get(currentRoom)?.get(fromId) !== other) return;
     io.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id, fromId] });
-    const sharedGroup = other.groupId || me.groupId || `grp-${crypto.randomBytes(16).toString('hex')}`;
-    me.groupId = sharedGroup;
-    other.groupId = sharedGroup;
-    io.to(socket.id).emit('friend-linked', { groupId: sharedGroup, friendId: fromId, friendName: other.nickname || 'Friend' });
-    io.to(fromId).emit('friend-linked', { groupId: sharedGroup, friendId: socket.id, friendName: me.nickname || 'Friend' });
+    self.groupId = other.groupId = other.groupId || self.groupId || 'grp-' + crypto.randomUUID();
+    socket.emit('friend-linked', { groupId: self.groupId, friendId: fromId, friendName: other.nickname });
+    peer.emit('friend-linked', { groupId: self.groupId, friendId: socket.id, friendName: self.nickname });
     updateGroupLeaders(currentRoom);
   });
 
-  socket.on('join-room', ({ roomId, groupId, player }) => {
-    if (currentRoom && rooms.has(currentRoom)) {
-      socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
-      rooms.get(currentRoom).delete(socket.id);
-      updateGroupLeaders(currentRoom);
-      socket.to(currentRoom).emit('player-left', socket.id);
-      socket.leave(currentRoom);
-    }
-    currentRoom = roomId || 'cherpulassery-public';
+  onGame('join-room', ({ roomId, groupId, player } = {}) => {
+    if (!['cherpulassery-public', 'perinthalmanna-public'].includes(roomId)) return;
+    const t = bills.get(account);
+    if (t && t.room !== roomId) return socket.emit('restore-city', t.room.split('-')[0]);
+    leave();
+    currentRoom = roomId;
     socket.join(currentRoom);
     if (!rooms.has(currentRoom)) rooms.set(currentRoom, new Map());
 
@@ -307,9 +430,11 @@ io.on('connection', (socket) => {
     const spawnX = 1.5 + (slotIndex % 4) * 1.5;
     const spawnZ = 4 + Math.floor(slotIndex / 4) * 1.5;
     const state = {
-      ...player,
+      nickname: String(player?.nickname || 'Player').trim().slice(0,16),
+      ...Object.fromEntries(['gender','outfit','skinTone','hairStyle'].filter(k =>
+        typeof player?.[k] === 'string' && player[k].length < 40 || Number.isFinite(player?.[k])).map(k => [k, player[k]])),
       id: socket.id,
-      groupId: groupId || null,
+      groupId: typeof groupId === 'string' && /^grp-[a-z0-9-]{32,64}$/i.test(groupId) ? groupId : null,
       x: spawnX,
       y: 0,
       z: spawnZ,
@@ -324,6 +449,8 @@ io.on('connection', (socket) => {
       ...p, groupId: p.groupId && p.groupId === state.groupId ? p.groupId : null
     })));
     updateGroupLeaders(currentRoom);
+    for (const p of roomPlayers.values()) if (p.isSeated) socket.emit('seat-updated', { seatId: p.seatId, occupied: true, tableId: p.tableId, playerId: p.id });
+    if (t) socket.emit('bill-restored', { tableId: t.tableId, totalBill: t.totalBill, count: t.ids.length });
     // Notify others
     for (const viewer of roomPlayers.values()) {
       if (viewer.id !== socket.id) {
@@ -334,7 +461,13 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('leave-group', () => {
+  onGame('create-circle', ({ groupId } = {}) => {
+    if (!me() || me().groupId || typeof groupId !== 'string' || !/^grp-[a-f0-9-]{36}$/i.test(groupId)) return;
+    me().groupId = groupId;
+    updateGroupLeaders(currentRoom);
+  });
+
+  onGame('leave-group', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
     const p = rooms.get(currentRoom).get(socket.id);
@@ -342,47 +475,34 @@ io.on('connection', (socket) => {
     updateGroupLeaders(currentRoom);
   });
 
-  socket.on('player-move', (data) => {
+  onGame('player-move', (data) => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     const roomPlayers = rooms.get(currentRoom);
     const p = roomPlayers.get(socket.id);
     if (!p) return;
-    const wasInShop = p.inShop;
     const movement = {};
     for (const field of ['x', 'y', 'z', 'rotY']) {
       if (Number.isFinite(data?.[field])) movement[field] = data[field];
     }
-    if (typeof data?.inShop === 'boolean') movement.inShop = data.inShop;
+    if (p.inShop && data?.inShop === false) {
+      releaseSeat();
+      movement.inShop = false;
+      const t = bills.get(account);
+      if (t?.busy) t.exited ||= account;
+      else if (t) settle(t, account, 'penalty_2x');
+    }
     Object.assign(p, movement);
     socket.to(currentRoom).emit('player-moved', { id: socket.id, ...movement });
-
-    // An unpaid diner leaving triggers a penalty for that table only.
-    if (wasInShop && movement.inShop === false) {
-      const tId = p.tableId;
-      const t = roomTables.get(currentRoom)?.get(tId);
-      if (t && t.totalBill > 0 && t.status !== 'paid') {
-        const bill = t.totalBill;
-        const penalty = bill * 2;
-        if (t.timerHandle) clearTimeout(t.timerHandle);
-        t.timerHandle = null;
-        t.status = 'paid';
-        t.totalBill = 0;
-        t.payingUserId = null;
-        t.payingUserName = null;
-        socket.emit('group-penalty', { tableId: tId, penalty });
-        io.to(currentRoom).emit('table-paid', { tableId: tId, mode: 'penalty', bill, payerName: p.nickname || 'Player' });
-      }
-      p.tableId = null;
-    }
   });
 
-  socket.on('start-car-ride', () => {
+  onGame('start-car-ride', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     const roomPlayers = rooms.get(currentRoom);
     const sender = roomPlayers.get(socket.id);
+    if (sender?.inShop) return;
     if (sender && sender.groupId) {
       // Only friends in the same invite group travel together
-      const groupMembers = Array.from(roomPlayers.values()).filter((p) => p.groupId === sender.groupId);
+      const groupMembers = Array.from(roomPlayers.values()).filter((p) => !p.inShop && p.groupId === sender.groupId);
       groupMembers.forEach((p, idx) => {
         io.to(p.id).emit('car-ride-started', { slotIndex: idx });
       });
@@ -392,32 +512,40 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('seat-update', ({ seatId, occupied, tableId }) => {
-    if (!currentRoom) return;
-    const p = rooms.get(currentRoom)?.get(socket.id);
-    if (p) {
-      p.isSeated = !!occupied;
-      if (occupied) p.tableId = tableId;
+  onGame('seat-update', ({ seatId, occupied } = {}) => {
+    const p = me();
+    if (!p?.inShop) return;
+    if (!occupied) return releaseSeat();
+    if (!Number.isInteger(seatId)) return;
+    const tableId = Math.floor(seatId / 5);
+    const key = currentRoom + ':' + tableId;
+    const open = bills.get(account);
+    const t = roomTables.get(key) || (open?.key === key ? open : null);
+    if (!Number.isInteger(seatId) || seatId < 0 || seatId >= 30 || p.isSeated ||
+        (t && !t.ids.includes(account)) || (bills.has(account) && bills.get(account) !== t) ||
+        [...rooms.get(currentRoom).values()].some(other => other.seatId === seatId)) {
+      return socket.emit('seat-rejected', { seatId });
     }
-    socket.to(currentRoom).emit('seat-updated', { seatId, occupied, tableId: p?.tableId, playerId: socket.id });
+    if (t) roomTables.set(key, t);
+    Object.assign(p, { seatId, tableId, isSeated: true });
+    socket.to(currentRoom).emit('seat-updated', { seatId, occupied, tableId, playerId: socket.id });
+    if (t && !t.eaten && t.ready <= Date.now()) socket.emit('food-served', { tableId, totalBill: t.totalBill, count: t.winner ? 1 : t.ids.length });
   });
 
-  // --- Milestone 3: Ordering, Chest Piece Race & Payment ---
-  socket.on('place-order', ({ tableId, items }) => {
-    if (!currentRoom || tableId === null || tableId === undefined) return;
-    const orderRoom = currentRoom;
+  onGame('place-order', async ({ tableId, items } = {}) => {
     const players = rooms.get(currentRoom);
-    const player = players?.get(socket.id);
-    if (!player?.inShop || !player.isSeated || player.tableId !== tableId) return;
-    const leader = player.groupId
-      ? Array.from(players.values()).find((p) => p.groupId === player.groupId)
-      : player;
-    if (leader?.id !== socket.id) return;
-    const t = getTableState(currentRoom, tableId);
-    if (t.status !== 'idle' && t.status !== 'paid') return;
-    if (!Array.isArray(items) || !items.length || items.length > 100) return;
-    const city = cities[String(currentRoom).split('-')[0]];
-    if (!city) return;
+    const player = me();
+    if (!Number.isInteger(tableId)) return;
+    const key = currentRoom + ':' + tableId;
+    if (!player?.isSeated || player.tableId !== tableId || roomTables.has(key) ||
+        (player.groupId && [...players.values()].find(p => p.groupId === player.groupId) !== player))
+      return fail('Only the leader at an available table can order.');
+    const diners = [...players.values()].filter(p => p.isSeated && p.tableId === tableId &&
+      (p === player || player.groupId && p.groupId === player.groupId));
+    const ids = diners.map(p => identify(io.sockets.sockets.get(p.id)?.data.token));
+    if (ids.some(id => !id || bills.has(id))) return fail('Please settle the existing bill first.');
+    if (!Array.isArray(items) || !items.length || items.length > 100) return fail('Check the order.');
+    const city = cities[currentRoom.split('-')[0]];
     const prices = new Map();
     for (const category of city.menu.categories) {
       for (const item of category.items) {
@@ -429,111 +557,70 @@ io.on('connection', (socket) => {
     const validated = [];
     for (const item of items) {
       const price = prices.get(item?.name);
-      if (!price || !Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > 100) return;
+      if (!price || !Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > 100) return fail('Choose 1–100 portions per item.');
       validated.push({ name: item.name, price, qty: item.qty });
     }
     const totalBill = validated.reduce((sum, item) => sum + item.price * item.qty, 0);
-    t.orderItems = validated;
-    t.totalBill = totalBill;
-    t.status = 'cooking';
-    totalOrdersPlaced += 1;
-    t.chestWinnerId = null;
-    t.chestWinnerName = null;
-    if (t.timerHandle) clearTimeout(t.timerHandle);
-
-    io.to(currentRoom).emit('order-cooking', {
-      tableId,
-      totalBill: t.totalBill,
-      items: t.orderItems,
-      waitSeconds: 30
-    });
-
-    t.timerHandle = setTimeout(() => {
-      t.status = 'served';
-      t.timerHandle = null;
-      io.to(orderRoom).emit('food-served', {
-        tableId,
-        totalBill: t.totalBill
+    if (!ids.some(id => users[id].balance >= totalBill) &&
+        !ids.every((id, i) => users[id].balance >= Math.floor(totalBill / ids.length) + Number(i < totalBill % ids.length))) return fail('Your table needs more coins.');
+    const order = { id: crypto.randomUUID(), key, tableId, room: currentRoom, ids,
+      names: diners.map(p => p.nickname), totalBill, shop: city.openShop.name, ready: Date.now() + 30000 };
+    const t = remember(order);
+    t.busy = true;
+    try {
+      await change(ids, rows => {
+        for (const id of ids) rows[id].pending = order;
       });
-    }, 30 * 1000);
-  });
-
-  socket.on('grab-chest-piece', ({ tableId }) => {
-    if (!currentRoom || tableId === null || tableId === undefined) return;
-    const t = getTableState(currentRoom, tableId);
-    if (t.status !== 'served' || t.chestWinnerId) return;
-    const p = rooms.get(currentRoom)?.get(socket.id);
-    t.chestWinnerId = socket.id;
-    t.chestWinnerName = p?.nickname || 'Player';
-    io.to(currentRoom).emit('chest-piece-won', {
-      tableId,
-      winnerId: socket.id,
-      winnerName: t.chestWinnerName
-    });
-  });
-
-  socket.on('start-paying', ({ tableId }) => {
-    if (!currentRoom || tableId === null || tableId === undefined) return;
-    const t = getTableState(currentRoom, tableId);
-    if (t.payingUserId && t.payingUserId !== socket.id) {
-      socket.emit('paying-locked', { tableId, payingUserId: t.payingUserId, payingUserName: t.payingUserName });
-      return;
+    } catch {
+      clearTimeout(t.timer);
+      roomTables.delete(key);
+      ids.forEach(id => bills.delete(id));
+      return fail('The order could not be saved. Please retry.');
     }
-    const p = rooms.get(currentRoom)?.get(socket.id);
-    t.payingUserId = socket.id;
-    t.payingUserName = p?.nickname || 'Player';
-    io.to(currentRoom).emit('paying-status', { tableId, payingUserId: t.payingUserId, payingUserName: t.payingUserName });
+    t.busy = false;
+    totalOrdersPlaced++;
+    sendBill(t, 'order-cooking', { totalBill, waitSeconds: Math.max(1, Math.ceil((t.ready - Date.now()) / 1000)), count: ids.length });
+    if (t.exited) settle(t, t.exited, 'penalty_2x');
   });
 
-  socket.on('cancel-paying', ({ tableId }) => {
-    if (!currentRoom || tableId === null || tableId === undefined) return;
-    const t = getTableState(currentRoom, tableId);
-    if (t.payingUserId === socket.id) {
-      t.payingUserId = null;
-      t.payingUserName = null;
-      io.to(currentRoom).emit('paying-status', { tableId, payingUserId: null, payingUserName: null });
-    }
+  function myBill(tableId) {
+    const t = bills.get(account);
+    if (me()?.inShop && t && !t.busy && t.room === currentRoom && t.tableId === tableId) return t;
+  }
+  onGame('grab-chest-piece', ({ tableId } = {}) => {
+    const t = myBill(tableId);
+    if (!t || t.ready > Date.now() || t.eaten || t.winner || !me().isSeated ||
+        t.ids.filter(id => rooms.get(currentRoom).get(active.get(id)?.id)?.isSeated).length < 2) return;
+    t.winner = socket.id;
+    sendBill(t, 'chest-piece-won', { winnerId: socket.id, winnerName: me().nickname });
+  });
+  onGame('player-eating', ({ tableId } = {}) => {
+    const t = myBill(tableId);
+    if (!t || t.ready > Date.now() || t.eaten || !me().isSeated) return;
+    t.eaten = true;
+    sendBill(t, 'player-started-eating', { playerId: socket.id });
+  });
+  onGame('start-paying', ({ tableId } = {}) => {
+    const t = myBill(tableId);
+    if (!t) return fail('No available bill.');
+    if (t.lock && t.lock !== socket.id) return socket.emit('paying-locked', { payingUserName: t.lockName });
+    t.lock = socket.id;
+    t.lockName = me().nickname;
+    clearTimeout(t.lockTimer);
+    t.lockTimer = setTimeout(() => { if (!t.busy) unlock(t); }, 60000);
+    sendBill(t, 'paying-status', { payingUserId: socket.id, payingUserName: t.lockName });
+  });
+  onGame('cancel-paying', ({ tableId } = {}) => {
+    const t = myBill(tableId);
+    if (t?.lock === socket.id) unlock(t);
+  });
+  onGame('pay-bill', ({ tableId, mode } = {}) => {
+    const t = myBill(tableId);
+    if (!t || t.lock !== socket.id || !['alone','split','spin'].includes(mode)) return;
+    settle(t, account, mode);
   });
 
-  socket.on('pay-bill', ({ tableId, mode, payerId }) => {
-    if (!currentRoom || tableId === null || tableId === undefined) return;
-    const t = getTableState(currentRoom, tableId);
-    if (t.totalBill <= 0 || t.status === 'paid') return;
-
-    const roomPlayers = rooms.get(currentRoom);
-    const requester = roomPlayers?.get(socket.id);
-    const diners = roomPlayers ? Array.from(roomPlayers.values()).filter((pl) => pl.inShop && pl.tableId === tableId) : [];
-    if (!requester?.inShop || requester.tableId !== tableId || !['alone', 'split', 'spin'].includes(mode)) return;
-    if (t.payingUserId && t.payingUserId !== socket.id) return;
-    if (mode === 'spin' && !diners.some((p) => p.id === payerId)) return;
-
-    const bill = t.totalBill;
-    t.status = 'paid';
-    t.totalBill = 0;
-    t.payingUserId = null;
-    t.payingUserName = null;
-
-    if (mode === 'split' && diners.length > 0) {
-      const share = Math.ceil(bill / diners.length);
-      diners.forEach((d) => {
-        io.to(d.id).emit('bill-paid', { tableId, deducted: share, mode: 'split', payerName: `Split (₹${share} each)` });
-      });
-      io.to(currentRoom).emit('table-paid', { tableId, mode: 'split', bill, payerName: `Everyone (₹${share} each)` });
-    } else {
-      const targetId = mode === 'spin' ? payerId : socket.id;
-      const payer = roomPlayers?.get(targetId);
-      const payerName = payer?.nickname || 'Player';
-      io.to(targetId).emit('bill-paid', { tableId, deducted: bill, mode, payerName });
-      io.to(currentRoom).emit('table-paid', { tableId, mode, bill, payerName });
-    }
-  });
-
-  socket.on('player-eating', ({ tableId }) => {
-    if (!currentRoom) return;
-    socket.to(currentRoom).emit('player-started-eating', { playerId: socket.id, tableId });
-  });
-
-  socket.on('try-enter-shop', () => {
+  onGame('try-enter-shop', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     const roomPlayers = rooms.get(currentRoom);
     const insideCount = Array.from(roomPlayers.values()).filter((p) => p.inShop).length;
@@ -548,7 +635,7 @@ io.on('connection', (socket) => {
   });
 
   // --- Milestone 4: Friend-Only WebRTC Voice Chat Signaling (scoped to currentRoom) ---
-  socket.on('voice-ready', () => {
+  onGame('voice-ready', () => {
     const players = rooms.get(currentRoom);
     const sender = players?.get(socket.id);
     if (!sender?.groupId) return;
@@ -566,33 +653,24 @@ io.on('connection', (socket) => {
     return !!(sender?.groupId && peer && sender.groupId === peer.groupId);
   }
 
-  socket.on('voice-offer', ({ to, sdp }) => {
+  onGame('voice-offer', ({ to, sdp } = {}) => {
     if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-offer', { from: socket.id, sdp });
   });
 
-  socket.on('voice-answer', ({ to, sdp }) => {
+  onGame('voice-answer', ({ to, sdp } = {}) => {
     if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-answer', { from: socket.id, sdp });
   });
 
-  socket.on('voice-ice', ({ to, candidate }) => {
+  onGame('voice-ice', ({ to, candidate } = {}) => {
     if (!sameVoiceGroup(to)) return;
     io.to(to).emit('voice-ice', { from: socket.id, candidate });
   });
 
-  socket.on('voice-muted', ({ muted }) => {
-    if (!currentRoom) return;
-    socket.to(currentRoom).emit('voice-peer-muted', { peerId: socket.id, muted: !!muted });
-  });
-
   socket.on('disconnect', () => {
-    if (currentRoom && rooms.has(currentRoom)) {
-      const roomPlayers = rooms.get(currentRoom);
-      roomPlayers.delete(socket.id);
-      socket.to(currentRoom).emit('player-left', socket.id);
-      updateGroupLeaders(currentRoom);
-    }
+    leave();
+    if (active.get(account) === socket) active.delete(account);
   });
 });
 
@@ -604,6 +682,10 @@ const menuSource = fs.readFileSync(path.join(__dirname, 'src', 'menuData.js'), '
 const menuModule = import(`data:text/javascript;base64,${Buffer.from(menuSource).toString('base64')}`);
 Promise.all([loadUsers(), menuModule]).then(([, menu]) => {
   cities = menu.CITIES;
+  for (const [id, user] of Object.entries(users)) {
+    if (user.pending && !bills.has(id)) remember(user.pending);
+    for (const s of user.sessions || []) if (s.until > Date.now()) sessions.set(s.hash, id);
+  }
   if (!accountStore.configured()) console.warn('Using local account storage; data may be lost on redeployment.');
   server.listen(PORT, () => {
     console.log(`Virtual Mandi multiplayer server running on http://localhost:${PORT}`);

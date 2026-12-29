@@ -34,7 +34,6 @@
 
       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
         <button type="button" id="entry-guest-btn" class="primary-btn">👤 Play as Guest (Auto-Saves)</button>
-        <button type="button" id="entry-google-btn" class="secondary-btn" style="margin-top:0;">🌐 Continue with Google</button>
       </div>
 
       <div style="font-size:11px;color:#8ab09d;margin:8px 0;">— or sign in with Email —</div>
@@ -43,7 +42,7 @@
         <input id="entry-email" type="email" placeholder="Email address" />
       </div>
       <div class="form-group" style="text-align:left;margin-bottom:8px;">
-        <input id="entry-password" type="password" placeholder="Password (min 4 chars)" />
+        <input id="entry-password" type="password" placeholder="Password (8+ for new accounts)" />
       </div>
       <div id="entry-error" class="auth-error hidden"></div>
       <div class="btn-group" style="margin-top:6px;">
@@ -237,7 +236,7 @@
           </div>
           <div class="form-group" style="margin-bottom:8px;">
             <label for="auth-password">Password</label>
-            <input id="auth-password" type="password" placeholder="Min 4 characters" />
+            <input id="auth-password" type="password" placeholder="8+ for new accounts" />
           </div>
           <div id="auth-error" class="auth-error hidden"></div>
           <div class="btn-group" style="margin-top:8px;">
