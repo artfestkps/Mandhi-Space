@@ -899,13 +899,20 @@ async function handleGuestEntry() {
       body: JSON.stringify({ guestId: existingGuestId, nickname })
     });
     const data = await res.json();
-    if (res.ok && data.token) {
-      authToken = data.token;
-      localStorage.setItem('mandi_auth_token', authToken);
-      localStorage.setItem('mandi_guest_id', data.guestId);
-      applySignedInUser(data.user);
+    if (!res.ok || !data.token) {
+      entryError.textContent = data.error || 'Could not start guest account. Please try again.';
+      entryError.classList.remove('hidden');
+      return;
     }
-  } catch {}
+    authToken = data.token;
+    localStorage.setItem('mandi_auth_token', authToken);
+    localStorage.setItem('mandi_guest_id', data.guestId);
+    applySignedInUser(data.user);
+  } catch {
+    entryError.textContent = 'Network error. Please try again.';
+    entryError.classList.remove('hidden');
+    return;
+  }
   openCustomizerScreen();
 }
 

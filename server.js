@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const accountStore = require('./account-store');
 
 const app = express();
 const server = http.createServer(app);
@@ -20,23 +21,26 @@ const DATA_DIR = path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-let users = {}; // email -> { email, passwordHash, salt, nickname, balance, history }
+let users = Object.create(null); // email -> { email, passwordHash, salt, nickname, balance, history }
 const sessions = new Map(); // token -> email
 
-function loadUsers() {
+async function loadUsers() {
+  if (accountStore.configured()) {
+    users = await accountStore.load();
+    return;
+  }
   try {
     if (fs.existsSync(USERS_FILE)) {
-      users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+      users = Object.assign(Object.create(null), JSON.parse(fs.readFileSync(USERS_FILE, 'utf8')));
     }
   } catch {
-    users = {};
+    throw new Error('Unable to load local account data');
   }
 }
 
-function saveUsers() {
-  try {
-    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
-  } catch {}
+async function saveUser(id, user) {
+  if (accountStore.configured()) return accountStore.save(id, user);
+  fs.writeFileSync(USERS_FILE, JSON.stringify({ ...users, [id]: user }, null, 2));
 }
 
 function hashPassword(password, salt) {
@@ -52,9 +56,7 @@ function sanitizeUser(u) {
   };
 }
 
-loadUsers();
-
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const nickname = String(req.body?.nickname || 'Player').trim().slice(0, 16) || 'Player';
@@ -63,7 +65,7 @@ app.post('/api/auth/register', (req, res) => {
   if (users[email]) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
 
   const salt = crypto.randomBytes(16).toString('hex');
-  users[email] = {
+  const newUser = {
     email,
     salt,
     passwordHash: hashPassword(password, salt),
@@ -71,7 +73,11 @@ app.post('/api/auth/register', (req, res) => {
     balance: 10000,
     history: []
   };
-  saveUsers();
+  try { await saveUser(email, newUser); } catch (err) {
+    console.error('Account save failed:', err.message);
+    return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
+  }
+  users[email] = newUser;
 
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, email);
@@ -90,18 +96,22 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ token, user: sanitizeUser(u) });
 });
 
-app.post('/api/auth/guest', (req, res) => {
+app.post('/api/auth/guest', async (req, res) => {
   const existingId = String(req.body?.guestId || '').trim().toLowerCase();
   const key = existingId && existingId.startsWith('guest-') ? existingId : `guest-${crypto.randomBytes(8).toString('hex')}`;
   if (!users[key]) {
-    users[key] = {
+    const newUser = {
       email: key,
       isGuest: true,
       nickname: String(req.body?.nickname || 'Guest').trim().slice(0, 16) || 'Guest',
       balance: 10000,
       history: []
     };
-    saveUsers();
+    try { await saveUser(key, newUser); } catch (err) {
+      console.error('Guest save failed:', err.message);
+      return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
+    }
+    users[key] = newUser;
   }
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, key);
@@ -115,12 +125,12 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: sanitizeUser(users[email]) });
 });
 
-app.post('/api/history/add', (req, res) => {
+app.post('/api/history/add', async (req, res) => {
   const token = req.headers.authorization?.replace('Bearer ', '');
   const email = token && sessions.get(token);
   if (!email || !users[email]) return res.status(401).json({ error: 'Not signed in.' });
 
-  const u = users[email];
+  const u = { ...users[email], history: [...(users[email].history || [])] };
   const newBalance = Number(req.body?.balance);
   if (Number.isFinite(newBalance) && newBalance >= 0) u.balance = newBalance;
 
@@ -134,7 +144,11 @@ app.post('/api/history/add', (req, res) => {
     });
     u.history = u.history.slice(0, 30);
   }
-  saveUsers();
+  try { await saveUser(email, u); } catch (err) {
+    console.error('History save failed:', err.message);
+    return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
+  }
+  users[email] = u;
   res.json({ user: sanitizeUser(u) });
 });
 
@@ -527,6 +541,15 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`Virtual Mandi multiplayer server running on http://localhost:${PORT}`);
+if (Boolean(process.env.SUPABASE_URL) !== Boolean(process.env.SUPABASE_SECRET_KEY)) {
+  throw new Error('Set both SUPABASE_URL and SUPABASE_SECRET_KEY');
+}
+loadUsers().then(() => {
+  if (!accountStore.configured()) console.warn('Using local account storage; data may be lost on redeployment.');
+  server.listen(PORT, () => {
+    console.log(`Virtual Mandi multiplayer server running on http://localhost:${PORT}`);
+  });
+}).catch((err) => {
+  console.error('Unable to start account storage:', err.message);
+  process.exitCode = 1;
 });
