@@ -23,6 +23,7 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let users = Object.create(null); // email -> { email, passwordHash, salt, nickname, balance, history }
 const sessions = new Map(); // token -> email
+const accountCreations = new Set();
 let cities = null;
 
 async function loadUsers() {
@@ -44,6 +45,22 @@ async function saveUser(id, user) {
   fs.writeFileSync(USERS_FILE, JSON.stringify({ ...users, [id]: user }, null, 2));
 }
 
+async function createUser(id, user) {
+  if (accountCreations.has(id) || users[id]) {
+    const error = new Error('Account already exists');
+    error.status = 409;
+    throw error;
+  }
+  accountCreations.add(id);
+  try {
+    if (accountStore.configured()) await accountStore.create(id, user);
+    else await saveUser(id, user);
+    users[id] = user;
+  } finally {
+    accountCreations.delete(id);
+  }
+}
+
 function hashPassword(password, salt) {
   return crypto.scryptSync(password, salt, 32).toString('hex');
 }
@@ -61,8 +78,8 @@ app.post('/api/auth/register', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const nickname = String(req.body?.nickname || 'Player').trim().slice(0, 16) || 'Player';
-  if (!email || !email.includes('@')) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (password.length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters.' });
+  if (!email || email.length > 254 || !email.includes('@')) return res.status(400).json({ error: 'Enter a valid email address.' });
+  if (password.length < 4 || password.length > 1024) return res.status(400).json({ error: 'Password must be between 4 and 1024 characters.' });
   if (users[email]) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
 
   const salt = crypto.randomBytes(16).toString('hex');
@@ -74,11 +91,11 @@ app.post('/api/auth/register', async (req, res) => {
     balance: 10000,
     history: []
   };
-  try { await saveUser(email, newUser); } catch (err) {
+  try { await createUser(email, newUser); } catch (err) {
+    if (err.status === 409) return res.status(409).json({ error: 'Account already exists. Please sign in.' });
     console.error('Account save failed:', err.message);
     return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
   }
-  users[email] = newUser;
 
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, email);
@@ -89,7 +106,7 @@ app.post('/api/auth/login', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const u = users[email];
-  if (!u || hashPassword(password, u.salt) !== u.passwordHash) {
+  if (!u || u.isGuest || !u.salt || !u.passwordHash || password.length > 1024 || hashPassword(password, u.salt) !== u.passwordHash) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
   const token = crypto.randomBytes(24).toString('hex');
@@ -99,7 +116,7 @@ app.post('/api/auth/login', (req, res) => {
 
 app.post('/api/auth/guest', async (req, res) => {
   const existingId = String(req.body?.guestId || '').trim().toLowerCase();
-  const key = existingId && existingId.startsWith('guest-') ? existingId : `guest-${crypto.randomBytes(8).toString('hex')}`;
+  const key = /^guest-[a-f0-9]{16}$|^guest-[a-f0-9]{64}$/.test(existingId) ? existingId : `guest-${crypto.randomBytes(32).toString('hex')}`;
   if (!users[key]) {
     const newUser = {
       email: key,
@@ -108,11 +125,10 @@ app.post('/api/auth/guest', async (req, res) => {
       balance: 10000,
       history: []
     };
-    try { await saveUser(key, newUser); } catch (err) {
+    try { await createUser(key, newUser); } catch (err) {
       console.error('Guest save failed:', err.message);
       return res.status(503).json({ error: 'Account storage unavailable. Please try again.' });
     }
-    users[key] = newUser;
   }
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, key);

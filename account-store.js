@@ -13,7 +13,11 @@ async function request(path, options = {}) {
       ...options.headers
     }
   });
-  if (!response.ok) throw new Error(`Supabase account storage failed (HTTP ${response.status})`);
+  if (!response.ok) {
+    const error = new Error(`Supabase account storage failed (HTTP ${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   const body = await response.text();
   return body ? JSON.parse(body) : null;
 }
@@ -36,4 +40,12 @@ async function save(accountId, account) {
   });
 }
 
-module.exports = { configured, load, save };
+async function create(accountId, account) {
+  await request('mandhi_accounts', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ account_id: accountId, account_data: account })
+  });
+}
+
+module.exports = { configured, load, save, create };

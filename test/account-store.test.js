@@ -25,3 +25,16 @@ test('account store reports database failures', async () => {
   global.fetch = async () => new Response('denied', { status: 403 });
   await assert.rejects(store.load(), /HTTP 403/);
 });
+
+test('new accounts are inserted without overwriting existing records', async () => {
+  let call;
+  global.fetch = async (url, options) => {
+    call = { url, options };
+    return new Response(null, { status: 201 });
+  };
+  await store.create('test@example.com', { balance: 10000 });
+  assert.ok(!call.url.includes('on_conflict'));
+  assert.equal(call.options.headers.Prefer, 'return=minimal');
+  global.fetch = async () => new Response('duplicate', { status: 409 });
+  await assert.rejects(store.create('test@example.com', {}), { status: 409 });
+});
