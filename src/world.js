@@ -138,35 +138,50 @@ export function buildCherpulasseryWorld(scene, cityConfig = null) {
   board.position.set(0, 4.6, -22);
   cityGroup.add(postL, postR, board);
 
-  // Hill Landmark (Kodikuthi Hill with flag for Perinthalmanna)
+  // City-specific landmarks are stylized interpretations, outside the playable road.
+  const landmark = new THREE.Group();
+  landmark.name = isPmn ? 'kodikuthimala' : 'cherpulassery-heritage';
   if (isPmn) {
-    const kodikuthi = new THREE.Group();
-    const mountain = new THREE.Mesh(
-      new THREE.ConeGeometry(28, 24, 18),
-      new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.9 })
-    );
-    mountain.position.y = 12;
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.25, 9, 8),
-      new THREE.MeshStandardMaterial({ color: 0xecf0f1 })
-    );
-    pole.position.y = 28;
-    const flag = new THREE.Mesh(
-      new THREE.BoxGeometry(5.5, 2.8, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xe74c3c })
-    );
-    flag.position.set(2.8, 30.8, 0);
-    kodikuthi.add(mountain, pole, flag);
-    kodikuthi.position.set(52, 0, -45); // Visible from center, far out of reach
-    cityGroup.add(kodikuthi);
+    const green = new THREE.MeshStandardMaterial({ color: 0x467c49, roughness: .95 });
+    for (const [x,z,r,h] of [[0,0,25,16],[-18,3,18,12],[17,5,20,13]]) {
+      const hill = new THREE.Mesh(new THREE.SphereGeometry(1,32,16),green);
+      hill.scale.set(r,h,r*.72);
+      hill.position.set(x,0,z);
+      landmark.add(hill);
+    }
+    const path = new THREE.Mesh(new THREE.BoxGeometry(3,.16,27), new THREE.MeshStandardMaterial({color:0xc6b18a}));
+    path.position.set(0,13,3); path.rotation.x=-.35; landmark.add(path);
+    const towerMat = new THREE.MeshStandardMaterial({color:0xe0c391});
+    for (const x of [-1.6,1.6]) for (const z of [-1.6,1.6]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(.32,6,.32),towerMat);
+      pillar.position.set(x,18,z); landmark.add(pillar);
+    }
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(3.5,1.5,4),new THREE.MeshStandardMaterial({color:0x8d4937}));
+    roof.position.set(0,21.7,0); roof.rotation.y=Math.PI/4; landmark.add(roof);
+    landmark.position.set(48,0,-34);
   } else {
-    const hill = new THREE.Mesh(
-      new THREE.ConeGeometry(28, 16, 16),
-      new THREE.MeshStandardMaterial({ color: 0x386641 })
-    );
-    hill.position.set(36, 7, -15);
-    cityGroup.add(hill);
+    // An arts pavilion evokes Cherpulassery's local performance traditions.
+    const ivory = new THREE.MeshStandardMaterial({color:0xf1d7a8,roughness:.85});
+    const wood = new THREE.MeshStandardMaterial({color:0x6f3828,roughness:.7});
+    const tile = new THREE.MeshStandardMaterial({color:0xb65139,roughness:.75});
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(19,1,12),wood);
+    plinth.position.y=.5; landmark.add(plinth);
+    for(const x of [-8,-4,0,4,8]) for(const z of [-4.5,4.5]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(.35,.42,6,12),ivory);
+      pillar.position.set(x,4,z); landmark.add(pillar);
+    }
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(12,4,4),tile);
+    roof.rotation.y=Math.PI/4; roof.scale.z=.68; roof.position.y=9; landmark.add(roof);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(19.5,.28,12.5),wood);
+    fascia.position.y=7; landmark.add(fascia);
+    const stage = new THREE.Mesh(new THREE.BoxGeometry(11,.5,5),ivory);
+    stage.position.set(0,1.25,0); landmark.add(stage);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(8,1.2,.16),
+      new THREE.MeshStandardMaterial({map:makeGreenHighwayBoard('ARTS PAVILION')}));
+    sign.position.set(0,5.6,5); landmark.add(sign);
+    landmark.position.set(32,0,-17);
   }
+  cityGroup.add(landmark);
 
   const cityColliders = [];
   const bColors = [0xeae2b7, 0xd6ccc2, 0x8ecae6, 0xcbd5e1];
