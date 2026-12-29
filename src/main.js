@@ -1,3 +1,5 @@
+import { lighting } from './lighting.js';
+import { disposeWorld } from './decor.js';
 import * as THREE from 'three';
 import { createAvatar, OUTFIT_OPTIONS, SKIN_TONES, HAIR_STYLES } from './avatars.js';
 import { buildCherpulasseryWorld, createMandiVessel, createIndividualPlate } from './world.js';
@@ -220,17 +222,11 @@ scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.Fog(0x87ceeb, 35, 110);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
+const renderer = new THREE.WebGLRenderer({ antialias: false });
 container.appendChild(renderer.domElement);
-
-scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-const dirLight = new THREE.DirectionalLight(0xfff5e6, 0.9);
-dirLight.position.set(18, 35, 22);
-dirLight.castShadow = true;
-scene.add(dirLight);
+const effects = lighting(renderer,scene,camera);
+camera.position.set(2,3,10);
+camera.lookAt(-1,1,-5);
 
 let world = buildCherpulasseryWorld(scene, currentCity);
 
@@ -240,6 +236,7 @@ function rebuildCityWorld(cityId) {
   currentCity = CITIES[cityId];
   localStorage.setItem('mandi_city', cityId);
   if (world) {
+    disposeWorld(world);
     scene.remove(world.cityGroup);
     scene.remove(world.interiorGroup);
   }
@@ -1839,6 +1836,14 @@ document.querySelectorAll('[data-switch-city]').forEach((btn) => {
 locationBadge.textContent = `📍 ${currentCity.name}`;
 renderWhereToModal();
 
+let driveStart, driveFrom, driveTo, driveDuration;
+function startDrive(to, duration) {
+  driveStart = performance.now();
+  driveFrom = world.car.position.clone();
+  driveTo = to;
+  driveDuration = duration;
+  world.car.rotation.y = to.z < driveFrom.z ? Math.PI : 0;
+}
 function beginCarRide(slotIndex = 0) {
   if (isDriving || inShop) return;
   whereModal.classList.add('hidden');
@@ -1847,6 +1852,7 @@ function beginCarRide(slotIndex = 0) {
   rideBanner.innerHTML = `🚗 Driving to <strong>${currentCity.openShop.name}</strong> — <span id="ride-countdown">5s</span>`;
   rideBanner.classList.remove('hidden');
   playCarEngineSound();
+  startDrive(new THREE.Vector3(2,0,-120),5000);
   let sec = 5;
   const timer = setInterval(() => {
     sec -= 1;
@@ -1866,6 +1872,7 @@ function beginCarRide(slotIndex = 0) {
       blinkOverlay.classList.add('hidden');
       // After the single blink, car is in front of Emaarat Yemeni Mandi
       atShopOutside = true;
+      camYaw = -1.14;
       world.car.position.set(2, 0, -120);
       const carCol = world.cityColliders.find((c) => c.isCar);
       if (carCol) { carCol.x = 2; carCol.z = -120; }
@@ -1883,6 +1890,7 @@ function returnToTownRide() {
   rideBanner.innerHTML = `🚗 Returning to <strong>${currentCity.name} Town</strong> — <span id="ride-countdown">3s</span>`;
   rideBanner.classList.remove('hidden');
   playCarEngineSound();
+  startDrive(new THREE.Vector3(-3.2,0,-4),3000);
   let sec = 3;
   const timer = setInterval(() => {
     sec -= 1;
@@ -1897,6 +1905,7 @@ function returnToTownRide() {
       clearInterval(timer);
       isDriving = false;
       atShopOutside = false;
+      camYaw = 0;
       playerMesh.visible = true;
       rideBanner.classList.add('hidden');
       blinkOverlay.classList.remove('active');
@@ -1927,11 +1936,13 @@ function enterEmaaratShop() {
   world.interiorGroup.visible = true;
   scene.background = new THREE.Color(0x1c120d);
   scene.fog = null;
-  playerMesh.position.set(0, 0, 9);
+  playerMesh.position.set(0, 0, 6.8);
+  camYaw = 0;
+  camera.position.set(0,3.2,9.8);
   locationBadge.textContent = `🍽️ ${currentCity.openShop.name}`;
   enterCarBtn.classList.add('hidden');
   syncRemoteVisibility();
-  if (socket) socket.emit('player-move', { x: 0, y: 0, z: 9, rotY: 0, inShop: true });
+  if (socket) socket.emit('player-move', { x: 0, y: 0, z: 6.8, rotY: 0, inShop: true });
 
   if (soundEnabled && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
@@ -2096,12 +2107,29 @@ contextBtn.onclick = () => {
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.resize();
   resizePreview();
 });
 
+// Animate network avatars between movement updates without disturbing eating gestures.
+function pose(mesh,seconds,delta) {
+  const rig = mesh.userData;
+  rig.last ||= mesh.position.clone();
+  if (rig.last.distanceToSquared(mesh.position) > .0001) rig.walkUntil = seconds + .15;
+  rig.last.copy(mesh.position);
+  if (rig.leftLeg) {
+    const target = mesh.position.y < -.1 ? -1.42 : seconds < rig.walkUntil ? .58*Math.sin(seconds*9) : 0;
+    rig.leftLeg.rotation.x = THREE.MathUtils.damp(rig.leftLeg.rotation.x,target,15,delta);
+    rig.rightLeg.rotation.x = mesh.position.y < -.1 ? rig.leftLeg.rotation.x : -rig.leftLeg.rotation.x;
+  }
+  if (rig.headGroup) rig.headGroup.position.y = 1.56 + .012*Math.sin(seconds*2.8+mesh.id);
+}
+
 // --- Loop ---
+const clock = new THREE.Clock();
 function animate() {
+  const delta = Math.min(.06, clock.getDelta());
+  const seconds = clock.elapsedTime;
   requestAnimationFrame(animate);
 
   if (!onboarding.classList.contains('hidden')) {
@@ -2109,11 +2137,13 @@ function animate() {
     return;
   }
 
+  if (!playerMesh && !loginScreen.classList.contains('hidden') && seconds > 1) return;
   if (isDriving) {
-    world.car.position.z -= 0.28;
-    camera.position.lerp(new THREE.Vector3(world.car.position.x + 8, 6, world.car.position.z + 12), 0.08);
+    const t = Math.min(1,(performance.now()-driveStart)/driveDuration);
+    world.car.position.lerpVectors(driveFrom, driveTo, t*t*(3-2*t));
+    camera.position.lerp(new THREE.Vector3(world.car.position.x + 4, 4.7, world.car.position.z + (driveTo.z < driveFrom.z ? 9 : -9)), 1-Math.exp(-8*delta));
     camera.lookAt(world.car.position.x, 1, world.car.position.z);
-    renderer.render(scene, camera);
+    effects.draw(world, seconds);
     return;
   }
 
@@ -2127,7 +2157,7 @@ function animate() {
 
     if (!isSeated && (ix !== 0 || iz !== 0)) {
       const len = Math.hypot(ix, iz);
-      const speed = isRunning ? 0.17 : 0.09;
+      const speed = (isRunning ? 10.2 : 5.4) * Math.min(delta, .04);
       const sin = Math.sin(camYaw);
       const cos = Math.cos(camYaw);
       const mx = (ix * cos + iz * sin) / len;
@@ -2149,7 +2179,7 @@ function animate() {
       }
       playerMesh.rotation.y = Math.atan2(mx, mz);
 
-      walkTime += isRunning ? 0.25 : 0.14;
+      walkTime += delta * (isRunning ? 15 : 8.4);
       const { leftArm, rightArm, leftLeg, rightLeg } = playerMesh.userData;
       if (leftArm && rightArm) {
         leftArm.rotation.x = Math.sin(walkTime) * 0.6;
@@ -2163,8 +2193,9 @@ function animate() {
 
     // Jump / Gravity
     if (!isSeated) {
-      playerMesh.position.y += velY;
-      if (playerMesh.position.y > 0) velY -= 0.014;
+      const frames = delta * 60;
+      playerMesh.position.y += velY * frames;
+      if (playerMesh.position.y > 0) velY -= 0.014 * frames;
       else { playerMesh.position.y = 0; velY = 0; }
     }
 
@@ -2283,13 +2314,25 @@ function animate() {
       const dz = waiterTarget.z - world.waiter.position.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.15) {
-        world.waiter.position.x += (dx / dist) * 0.08;
-        world.waiter.position.z += (dz / dist) * 0.08;
+        world.waiter.position.x += (dx / dist) * Math.min(dist, delta * 4.8);
+        world.waiter.position.z += (dz / dist) * Math.min(dist, delta * 4.8);
         world.waiter.rotation.y = Math.atan2(dx, dz);
       }
     }
 
-    const camDist = inShop ? 5.0 : 6.5;
+    const rig = playerMesh.userData;
+    if (rig.headGroup) rig.headGroup.position.y = 1.56 + .012 * Math.sin(seconds*2.8);
+    if (rig.leftLeg && isSeated) rig.leftLeg.rotation.x = rig.rightLeg.rotation.x = -1.42;
+    if (rig.leftLeg && !isSeated && !ix && !iz) rig.leftLeg.rotation.x = rig.rightLeg.rotation.x = 0;
+    if (!ix && !iz && !eatInterval && !rig.rightArm.userData.chestPiece && contextBtn.dataset.mode !== 'wash') {
+      rig.leftArm.rotation.x = .045*Math.sin(seconds*2.8);
+      rig.rightArm.rotation.x = -rig.leftArm.rotation.x;
+    }
+    for (const {mesh} of remotePlayers.values()) {
+      if (mesh.visible) pose(mesh,seconds,delta);
+    }
+    if (inShop) pose(world.waiter,seconds,delta);
+    const camDist = inShop ? 5.0 : atShopOutside ? 8 : 6.5;
     let camTargetX = playerMesh.position.x + Math.sin(camYaw) * camDist;
     let camTargetZ = playerMesh.position.z + Math.cos(camYaw) * camDist;
     if (inShop) {
@@ -2303,11 +2346,11 @@ function animate() {
         playerMesh.position.y + (inShop ? 3.2 : 3.6),
         camTargetZ
       ),
-      0.15
+      1 - Math.exp(-10*delta)
     );
-    camera.lookAt(playerMesh.position.x, playerMesh.position.y + 1.3, playerMesh.position.z);
+    camera.lookAt(playerMesh.position.x, playerMesh.position.y + (inShop ? 1.55 : atShopOutside ? 2.3 : 1.77), playerMesh.position.z);
   }
 
-  renderer.render(scene, camera);
+  effects.draw(world, seconds);
 }
 animate();

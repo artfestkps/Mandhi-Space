@@ -1,3 +1,4 @@
+import { decorate } from './decor.js';
 import * as THREE from 'three';
 import { createAvatar } from './avatars.js';
 
@@ -15,29 +16,47 @@ function makeGreenHighwayBoard(text) {
   ctx.font = 'bold 44px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, 256, 80);
-  return new THREE.CanvasTexture(canvas);
+  ctx.fillText(text, 256, 80, 460);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
+function curvedPanel(w,h,d,r) {
+  const geometry=new THREE.BoxGeometry(w,h,d,12,8,16);
+  const {position,normal}=geometry.attributes;
+  const limit=new THREE.Vector3(w/2-r,h/2-r,d/2-r);
+  const p=new THREE.Vector3(), q=new THREE.Vector3();
+  for(let i=0;i<position.count;i++){
+    p.fromBufferAttribute(position,i);
+    q.copy(p).clamp(limit.clone().negate(),limit);
+    p.sub(q).normalize();
+    normal.setXYZ(i,p.x,p.y,p.z);
+    q.addScaledVector(p,r);
+    position.setXYZ(i,q.x,q.y,q.z);
+  }
+  return geometry;
 }
 
 function createDetailedCar() {
   const car = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, metalness: 0.5, roughness: 0.3 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e272e, metalness: 0.8, roughness: 0.1 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x126472, metalness: 0.65, roughness: 0.21 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x537589, metalness: 0.8, roughness: 0.1 });
 
   // Lower chassis
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.65, 4.1), bodyMat);
+  const chassis = new THREE.Mesh(curvedPanel(2.0, 0.65, 4.1,.18), bodyMat);
   chassis.position.y = 0.58;
   chassis.castShadow = true;
   car.add(chassis);
 
   // Cabin
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.58, 2.1), bodyMat);
+  const cabin = new THREE.Mesh(curvedPanel(1.75, 0.67, 2.1,.19), bodyMat);
   cabin.position.set(0, 1.15, -0.2);
   cabin.castShadow = true;
   car.add(cabin);
 
   // Windshield & Rear glass
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.45, 2.15), glassMat);
+  const windshield = new THREE.Mesh(curvedPanel(1.77, 0.47, 2.19,.12), glassMat);
   windshield.position.set(0, 1.13, -0.2);
   car.add(windshield);
 
@@ -45,7 +64,7 @@ function createDetailedCar() {
   const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 18);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.7 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.7, roughness: .21 });
 
   [[-0.98, 1.25], [0.98, 1.25], [-0.98, -1.25], [0.98, -1.25]].forEach(([wx, wz]) => {
     const w = new THREE.Mesh(wheelGeo, wheelMat);
@@ -56,8 +75,8 @@ function createDetailedCar() {
   });
 
   // Headlights & Taillights
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff5cc });
-  const tailMat = new THREE.MeshBasicMaterial({ color: 0xe84118 });
+  const headMat = new THREE.MeshStandardMaterial({ emissive: 0xffdc91, emissiveIntensity: 6 });
+  const tailMat = new THREE.MeshStandardMaterial({ emissive: 0xff1505, emissiveIntensity: 3, color:0x930000 });
   [-0.65, 0.65].forEach((lx) => {
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.16, 0.05), headMat);
     hl.position.set(lx, 0.62, 2.06);
@@ -67,24 +86,6 @@ function createDetailedCar() {
   });
 
   return car;
-}
-
-function createTree(x, z) {
-  const tree = new THREE.Group();
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.25, 2.4, 8),
-    new THREE.MeshStandardMaterial({ color: 0x5c3a21 })
-  );
-  trunk.position.y = 1.2;
-  const leaves = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(1.4, 1),
-    new THREE.MeshStandardMaterial({ color: 0x2d6a4f })
-  );
-  leaves.position.y = 3.0;
-  leaves.castShadow = true;
-  tree.add(trunk, leaves);
-  tree.position.set(x, 0, z);
-  return tree;
 }
 
 export function buildCherpulasseryWorld(scene, cityConfig = null) {
@@ -165,12 +166,6 @@ export function buildCherpulasseryWorld(scene, cityConfig = null) {
     );
     hill.position.set(36, 7, -15);
     cityGroup.add(hill);
-  }
-
-  // Trees & City Buildings along the full road (NO Mandi shop buildings in hub)
-  for (let z = -220; z <= 50; z += 14) {
-    cityGroup.add(createTree(-9, z));
-    cityGroup.add(createTree(9, z + 5));
   }
 
   const cityColliders = [];
@@ -312,21 +307,9 @@ export function buildCherpulasseryWorld(scene, cityConfig = null) {
   const seats = [];
   const tablePositions = [[-6, -5], [0, -5], [6, -5], [-6, 2], [0, 2], [6, 2]];
   tablePositions.forEach(([tx, tz], tIdx) => {
-    const table = new THREE.Mesh(
-      new THREE.BoxGeometry(2.6, 0.8, 1.8),
-      new THREE.MeshStandardMaterial({ color: 0x8c5230 })
-    );
-    table.position.set(tx, 0.4, tz);
-    interiorGroup.add(table);
     interiorColliders.push({ x: tx, z: tz, hw: 1.5, hd: 1.1 });
 
     [[-1.0, -1.3], [1.0, -1.3], [-1.0, 1.3], [1.0, 1.3], [1.8, 0]].forEach(([ox, oz]) => {
-      const chair = new THREE.Mesh(
-        new THREE.BoxGeometry(0.55, 0.5, 0.55),
-        new THREE.MeshStandardMaterial({ color: 0x1e272e })
-      );
-      chair.position.set(tx + ox, 0.25, tz + oz);
-      interiorGroup.add(chair);
       seats.push({ x: tx + ox, z: tz + oz, tx, tz, tableId: tIdx, occupied: false });
     });
   });
@@ -361,10 +344,11 @@ export function buildCherpulasseryWorld(scene, cityConfig = null) {
   cashier.rotation.y = Math.PI;
   interiorGroup.add(cashier);
 
+  const tick = decorate({ cityGroup, interiorGroup, tablePositions, seats, ground, road, floor, car, waiter });
   scene.add(cityGroup);
   scene.add(interiorGroup);
 
-  return { cityGroup, interiorGroup, car, seats, tablePositions, waiter, cityColliders, interiorColliders };
+  return { tick, cityGroup, interiorGroup, car, seats, tablePositions, waiter, cityColliders, interiorColliders };
 }
 
 export function createMandiVessel() {

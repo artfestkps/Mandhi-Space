@@ -87,6 +87,19 @@ export function createAvatar({
   if (hairStyle === 'curly') hair.scale.set(1.08, 1.12, 1.08);
   if (hairStyle === 'side') hair.rotation.z = 0.14;
   headGroup.add(hair);
+  const tuftGeo = new THREE.SphereGeometry(.059,10,7);
+  for (let i=-2;i<=2;i++) {
+    const tuft = new THREE.Mesh(tuftGeo,hairMat);
+    tuft.position.set(i*.058,.173-.011*i*i,.063);
+    tuft.scale.set(1.18,hairStyle==='curly'?1.1:.72,1.42);
+    if (!colors.hat) headGroup.add(tuft);
+  }
+  for (const side of [-1,1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(.037,10,8),skinMat);
+    ear.position.set(side*.165,-.012,0);
+    ear.scale.y=1.34;
+    headGroup.add(ear);
+  }
 
   if (gender === 'female') {
     const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.28, 14), hairMat);
@@ -155,6 +168,17 @@ export function createAvatar({
     group.add(leftLeg, rightLeg);
   }
 
+  for (const limb of [leftArm,rightArm]) {
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(.061,10,8),skinMat);
+    hand.position.y = -.47;
+    limb.add(hand);
+  }
+  if (leftLeg) for (const leg of [leftLeg,rightLeg]) {
+    const shoe = new THREE.Mesh(new THREE.SphereGeometry(.095,12,8),new THREE.MeshStandardMaterial({color:0x242437}));
+    shoe.position.set(0,-.67,.045);
+    shoe.scale.set(.92,.77,1.52);
+    leg.add(shoe);
+  }
   if (nickname) {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
@@ -173,6 +197,12 @@ export function createAvatar({
     group.add(sprite);
   }
 
-  group.userData = { leftArm, rightArm, leftLeg, rightLeg };
+  const shade = new THREE.Mesh(new THREE.CircleGeometry(.39,20),
+    new THREE.MeshBasicMaterial({color:0x241724,transparent:true,opacity:.25,depthWrite:false}));
+  shade.rotation.x=-Math.PI/2;
+  shade.scale.y=.65;
+  shade.position.y=.045;
+  group.add(shade);
+  group.userData = { headGroup, leftArm, rightArm, leftLeg, rightLeg };
   return group;
 }
