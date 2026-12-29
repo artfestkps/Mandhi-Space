@@ -23,6 +23,7 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 let users = Object.create(null); // email -> { email, passwordHash, salt, nickname, balance, history }
 const sessions = new Map(); // token -> email
+let cities = null;
 
 async function loadUsers() {
   if (accountStore.configured()) {
@@ -154,8 +155,18 @@ app.post('/api/history/add', async (req, res) => {
 
 const rooms = new Map(); // roomId -> Map<socketId, playerState>
 const roomTables = new Map(); // roomId -> Map<tableId, tableState>
-const roomLeaders = new Map(); // roomId -> socketId
 const MAX_SHOP_CAPACITY = 30;
+
+function updateGroupLeaders(roomId) {
+  const players = rooms.get(roomId);
+  if (!players) return;
+  for (const player of players.values()) {
+    const leader = player.groupId
+      ? Array.from(players.values()).find((other) => other.groupId === player.groupId)
+      : player;
+    io.to(player.id).emit('leader-changed', { leaderId: leader.id });
+  }
+}
 
 function getTableState(roomId, tableId) {
   if (!roomTables.has(roomId)) roomTables.set(roomId, new Map());
@@ -238,7 +249,10 @@ io.on('connection', (socket) => {
   socket.on('friend-request', ({ toId }) => {
     if (!currentRoom || !rooms.has(currentRoom) || !toId) return;
     const fromP = rooms.get(currentRoom).get(socket.id);
-    if (!fromP) return;
+    const target = io.sockets.sockets.get(toId);
+    if (!fromP || !rooms.get(currentRoom).has(toId) || !target || toId === socket.id) return;
+    target.data.friendRequests ||= new Set();
+    target.data.friendRequests.add(socket.id);
     io.to(toId).emit('friend-request-received', {
       fromId: socket.id,
       fromName: fromP.nickname || 'Player'
@@ -250,19 +264,21 @@ io.on('connection', (socket) => {
     const roomPlayers = rooms.get(currentRoom);
     const me = roomPlayers.get(socket.id);
     const other = roomPlayers.get(fromId);
-    if (!me || !other) return;
+    if (!me || !other || !socket.data.friendRequests?.delete(fromId)) return;
     io.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id, fromId] });
-    const sharedGroup = other.groupId || me.groupId || `grp-${Math.random().toString(36).slice(2, 7)}`;
+    const sharedGroup = other.groupId || me.groupId || `grp-${crypto.randomBytes(16).toString('hex')}`;
     me.groupId = sharedGroup;
     other.groupId = sharedGroup;
     io.to(socket.id).emit('friend-linked', { groupId: sharedGroup, friendId: fromId, friendName: other.nickname || 'Friend' });
     io.to(fromId).emit('friend-linked', { groupId: sharedGroup, friendId: socket.id, friendName: me.nickname || 'Friend' });
+    updateGroupLeaders(currentRoom);
   });
 
   socket.on('join-room', ({ roomId, groupId, player }) => {
     if (currentRoom && rooms.has(currentRoom)) {
       socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
       rooms.get(currentRoom).delete(socket.id);
+      updateGroupLeaders(currentRoom);
       socket.to(currentRoom).emit('player-left', socket.id);
       socket.leave(currentRoom);
     }
@@ -275,9 +291,9 @@ io.on('connection', (socket) => {
     const spawnX = 1.5 + (slotIndex % 4) * 1.5;
     const spawnZ = 4 + Math.floor(slotIndex / 4) * 1.5;
     const state = {
+      ...player,
       id: socket.id,
       groupId: groupId || null,
-      ...player,
       x: spawnX,
       y: 0,
       z: spawnZ,
@@ -287,17 +303,19 @@ io.on('connection', (socket) => {
     };
     roomPlayers.set(socket.id, state);
 
-    // First player in room becomes the Group Leader
-    if (!roomLeaders.has(currentRoom) || !roomPlayers.has(roomLeaders.get(currentRoom))) {
-      roomLeaders.set(currentRoom, socket.id);
-    }
-    const leaderId = roomLeaders.get(currentRoom);
-
     // Send existing players in room to newcomer + leader info
-    socket.emit('room-state', Array.from(roomPlayers.values()));
-    io.to(currentRoom).emit('leader-changed', { leaderId });
+    socket.emit('room-state', Array.from(roomPlayers.values(), p => ({
+      ...p, groupId: p.groupId && p.groupId === state.groupId ? p.groupId : null
+    })));
+    updateGroupLeaders(currentRoom);
     // Notify others
-    socket.to(currentRoom).emit('player-joined', state);
+    for (const viewer of roomPlayers.values()) {
+      if (viewer.id !== socket.id) {
+        io.to(viewer.id).emit('player-joined', {
+          ...state, groupId: state.groupId && viewer.groupId === state.groupId ? state.groupId : null
+        });
+      }
+    }
   });
 
   socket.on('leave-group', () => {
@@ -305,6 +323,7 @@ io.on('connection', (socket) => {
     socket.to(currentRoom).emit('voice-group-reset', { peerIds: [socket.id] });
     const p = rooms.get(currentRoom).get(socket.id);
     if (p) p.groupId = null;
+    updateGroupLeaders(currentRoom);
   });
 
   socket.on('player-move', (data) => {
@@ -313,24 +332,31 @@ io.on('connection', (socket) => {
     const p = roomPlayers.get(socket.id);
     if (!p) return;
     const wasInShop = p.inShop;
-    Object.assign(p, data);
-    socket.to(currentRoom).emit('player-moved', { id: socket.id, ...data });
+    const movement = {};
+    for (const field of ['x', 'y', 'z', 'rotY']) {
+      if (Number.isFinite(data?.[field])) movement[field] = data[field];
+    }
+    if (typeof data?.inShop === 'boolean') movement.inShop = data.inShop;
+    Object.assign(p, movement);
+    socket.to(currentRoom).emit('player-moved', { id: socket.id, ...movement });
 
-    // Check if the LAST person exited the shop while a table bill is still unpaid
-    if (wasInShop && data.inShop === false) {
-      const anyLeftInShop = Array.from(roomPlayers.values()).some((pl) => pl.inShop);
-      if (!anyLeftInShop && roomTables.has(currentRoom)) {
-        roomTables.get(currentRoom).forEach((t, tId) => {
-          if (t.totalBill > 0 && t.status !== 'paid') {
-            const penalty = t.totalBill * 2;
-            t.status = 'paid';
-            t.totalBill = 0;
-            t.payingUserId = null;
-            t.payingUserName = null;
-            io.to(currentRoom).emit('group-penalty', { tableId: tId, penalty });
-          }
-        });
+    // An unpaid diner leaving triggers a penalty for that table only.
+    if (wasInShop && movement.inShop === false) {
+      const tId = p.tableId;
+      const t = roomTables.get(currentRoom)?.get(tId);
+      if (t && t.totalBill > 0 && t.status !== 'paid') {
+        const bill = t.totalBill;
+        const penalty = bill * 2;
+        if (t.timerHandle) clearTimeout(t.timerHandle);
+        t.timerHandle = null;
+        t.status = 'paid';
+        t.totalBill = 0;
+        t.payingUserId = null;
+        t.payingUserName = null;
+        socket.emit('group-penalty', { tableId: tId, penalty });
+        io.to(currentRoom).emit('table-paid', { tableId: tId, mode: 'penalty', bill, payerName: p.nickname || 'Player' });
       }
+      p.tableId = null;
     }
   });
 
@@ -355,19 +381,44 @@ io.on('connection', (socket) => {
     const p = rooms.get(currentRoom)?.get(socket.id);
     if (p) {
       p.isSeated = !!occupied;
-      p.tableId = occupied ? tableId : null;
+      if (occupied) p.tableId = tableId;
     }
-    socket.to(currentRoom).emit('seat-updated', { seatId, occupied });
+    socket.to(currentRoom).emit('seat-updated', { seatId, occupied, tableId: p?.tableId, playerId: socket.id });
   });
 
   // --- Milestone 3: Ordering, Chest Piece Race & Payment ---
-  socket.on('place-order', ({ tableId, items, totalBill }) => {
+  socket.on('place-order', ({ tableId, items }) => {
     if (!currentRoom || tableId === null || tableId === undefined) return;
+    const orderRoom = currentRoom;
+    const players = rooms.get(currentRoom);
+    const player = players?.get(socket.id);
+    if (!player?.inShop || !player.isSeated || player.tableId !== tableId) return;
+    const leader = player.groupId
+      ? Array.from(players.values()).find((p) => p.groupId === player.groupId)
+      : player;
+    if (leader?.id !== socket.id) return;
     const t = getTableState(currentRoom, tableId);
-    if (t.status === 'cooking') return;
-
-    t.orderItems = items || [];
-    t.totalBill = totalBill || 0;
+    if (t.status !== 'idle' && t.status !== 'paid') return;
+    if (!Array.isArray(items) || !items.length || items.length > 100) return;
+    const city = cities[String(currentRoom).split('-')[0]];
+    if (!city) return;
+    const prices = new Map();
+    for (const category of city.menu.categories) {
+      for (const item of category.items) {
+        for (const [portion, price] of Object.entries(item.prices)) {
+          prices.set(`${item.name} (${portion})`, price);
+        }
+      }
+    }
+    const validated = [];
+    for (const item of items) {
+      const price = prices.get(item?.name);
+      if (!price || !Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > 100) return;
+      validated.push({ name: item.name, price, qty: item.qty });
+    }
+    const totalBill = validated.reduce((sum, item) => sum + item.price * item.qty, 0);
+    t.orderItems = validated;
+    t.totalBill = totalBill;
     t.status = 'cooking';
     totalOrdersPlaced += 1;
     t.chestWinnerId = null;
@@ -384,7 +435,7 @@ io.on('connection', (socket) => {
     t.timerHandle = setTimeout(() => {
       t.status = 'served';
       t.timerHandle = null;
-      io.to(currentRoom).emit('food-served', {
+      io.to(orderRoom).emit('food-served', {
         tableId,
         totalBill: t.totalBill
       });
@@ -433,21 +484,18 @@ io.on('connection', (socket) => {
     const t = getTableState(currentRoom, tableId);
     if (t.totalBill <= 0 || t.status === 'paid') return;
 
+    const roomPlayers = rooms.get(currentRoom);
+    const requester = roomPlayers?.get(socket.id);
+    const diners = roomPlayers ? Array.from(roomPlayers.values()).filter((pl) => pl.inShop && pl.tableId === tableId) : [];
+    if (!requester?.inShop || requester.tableId !== tableId || !['alone', 'split', 'spin'].includes(mode)) return;
+    if (t.payingUserId && t.payingUserId !== socket.id) return;
+    if (mode === 'spin' && !diners.some((p) => p.id === payerId)) return;
+
     const bill = t.totalBill;
     t.status = 'paid';
     t.totalBill = 0;
     t.payingUserId = null;
     t.payingUserName = null;
-
-    const roomPlayers = rooms.get(currentRoom);
-    let diners = roomPlayers
-      ? Array.from(roomPlayers.values()).filter((pl) => pl.tableId === tableId)
-      : [];
-    // Fallback if tableId wasn't set on some peers: split among players inside the shop
-    if (diners.length <= 1 && roomPlayers) {
-      const inShopPlayers = Array.from(roomPlayers.values()).filter((pl) => pl.inShop);
-      if (inShopPlayers.length > diners.length) diners = inShopPlayers;
-    }
 
     if (mode === 'split' && diners.length > 0) {
       const share = Math.ceil(bill / diners.length);
@@ -456,7 +504,7 @@ io.on('connection', (socket) => {
       });
       io.to(currentRoom).emit('table-paid', { tableId, mode: 'split', bill, payerName: `Everyone (₹${share} each)` });
     } else {
-      const targetId = payerId || socket.id;
+      const targetId = mode === 'spin' ? payerId : socket.id;
       const payer = roomPlayers?.get(targetId);
       const payerName = payer?.nickname || 'Player';
       io.to(targetId).emit('bill-paid', { tableId, deducted: bill, mode, payerName });
@@ -527,15 +575,7 @@ io.on('connection', (socket) => {
       const roomPlayers = rooms.get(currentRoom);
       roomPlayers.delete(socket.id);
       socket.to(currentRoom).emit('player-left', socket.id);
-      if (roomLeaders.get(currentRoom) === socket.id) {
-        const nextId = roomPlayers.keys().next().value || null;
-        if (nextId) {
-          roomLeaders.set(currentRoom, nextId);
-          io.to(currentRoom).emit('leader-changed', { leaderId: nextId });
-        } else {
-          roomLeaders.delete(currentRoom);
-        }
-      }
+      updateGroupLeaders(currentRoom);
     }
   });
 });
@@ -544,7 +584,10 @@ const PORT = process.env.PORT || 3000;
 if (Boolean(process.env.SUPABASE_URL) !== Boolean(process.env.SUPABASE_SECRET_KEY)) {
   throw new Error('Set both SUPABASE_URL and SUPABASE_SECRET_KEY');
 }
-loadUsers().then(() => {
+const menuSource = fs.readFileSync(path.join(__dirname, 'src', 'menuData.js'), 'utf8');
+const menuModule = import(`data:text/javascript;base64,${Buffer.from(menuSource).toString('base64')}`);
+Promise.all([loadUsers(), menuModule]).then(([, menu]) => {
+  cities = menu.CITIES;
   if (!accountStore.configured()) console.warn('Using local account storage; data may be lost on redeployment.');
   server.listen(PORT, () => {
     console.log(`Virtual Mandi multiplayer server running on http://localhost:${PORT}`);

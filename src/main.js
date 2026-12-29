@@ -481,7 +481,7 @@ placeOrderBtn.onclick = () => {
 };
 
 function onOrderCooking({ tableId, totalBill, waitSeconds }) {
-  if (tableId === (currentTableId ?? 0) || !isSeated) {
+  if (currentTableId !== null && tableId === currentTableId) {
     unpaidBill = totalBill;
     tableOrderStatus = 'cooking';
     let left = waitSeconds || 30;
@@ -500,10 +500,9 @@ function onOrderCooking({ tableId, totalBill, waitSeconds }) {
 }
 
 function onFoodServed({ tableId, totalBill }) {
-  if (cookingInterval) { clearInterval(cookingInterval); cookingInterval = null; }
+  if (tableId === currentTableId && cookingInterval) { clearInterval(cookingInterval); cookingInterval = null; }
   const tPos = world.tablePositions[tableId];
   const seatedCount = world.seats.filter((s) => s.tableId === tableId && s.occupied).length;
-  lastTableDinerCount = Math.max(1, seatedCount);
   if (tPos) {
     ensureTablePlates(tableId);
     waiterTarget = { x: tPos[0], z: tPos[1] - 1.6 };
@@ -518,6 +517,8 @@ function onFoodServed({ tableId, totalBill }) {
       tableVessels.set(tableId, v);
     }
   }
+  if (tableId !== currentTableId) return;
+  lastTableDinerCount = Math.max(1, seatedCount);
   unpaidBill = totalBill;
   tableOrderStatus = 'served';
   if (seatedCount >= 2) {
@@ -732,7 +733,9 @@ payAloneBtn.onclick = () => {
 };
 paySpinBtn.onclick = () => {
   const candidates = [{ id: socket?.id || 'local', name: myNickname }];
-  remotePlayers.forEach((rp, id) => candidates.push({ id, name: rp.nickname || 'Friend' }));
+  remotePlayers.forEach((rp, id) => {
+    if (rp.inShop && rp.tableId === currentTableId) candidates.push({ id, name: rp.nickname || 'Friend' });
+  });
   spinWheelArea.classList.remove('hidden');
   const ctx = spinCanvas.getContext('2d');
   const colors = ['#e67e22', '#2ecc71', '#3498db', '#9b59b6', '#e74c3c', '#f1c40f'];
@@ -993,7 +996,17 @@ function renderCoinHistory(history = []) {
     const row = document.createElement('div');
     row.className = 'history-row';
     const isPen = h.mode === 'penalty_2x';
-    row.innerHTML = `<div><strong>${h.shop}</strong><div style="font-size:10px;color:#95a5a6;">${h.date} • ${isPen ? '2x Penalty' : h.mode}</div></div><strong style="color:${isPen ? '#ff7675' : '#2ecc71'};">-₹${h.amount}</strong>`;
+    const details = document.createElement('div');
+    const shop = document.createElement('strong');
+    shop.textContent = h.shop;
+    const date = document.createElement('div');
+    date.style.cssText = 'font-size:10px;color:#95a5a6;';
+    date.textContent = `${h.date} • ${isPen ? '2x Penalty' : h.mode}`;
+    const amount = document.createElement('strong');
+    amount.style.color = isPen ? '#ff7675' : '#2ecc71';
+    amount.textContent = `-₹${h.amount}`;
+    details.append(shop, date);
+    row.append(details, amount);
     coinHistoryList.appendChild(row);
   });
 }
@@ -1171,7 +1184,7 @@ if (disconnectGroupBtn) {
 
 inviteBtn.onclick = async () => {
   if (!groupId) {
-    groupId = `grp-${Math.random().toString(36).slice(2, 7)}`;
+    groupId = `grp-${crypto.randomUUID()}`;
     isDisconnectedFromGroup = false;
     if (disconnectGroupBtn) disconnectGroupBtn.classList.remove('hidden');
     if (socket && playerMesh) {
@@ -1332,7 +1345,7 @@ if (socket) {
         m.position.set(p.x || 1.5, p.y || 0, p.z || 4);
         m.visible = (p.inShop === inShop);
         scene.add(m);
-        remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null });
+        remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null, tableId: p.tableId ?? null });
         if (groupId && p.groupId === groupId && p.inShop) buddyInShop = p.nickname || 'Your friend';
       }
     });
@@ -1348,7 +1361,7 @@ if (socket) {
     m.position.set(p.x || 1.5, p.y || 0, p.z || 4);
     m.visible = (p.inShop === inShop);
     scene.add(m);
-    remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null });
+    remotePlayers.set(p.id, { mesh: m, inShop: !!p.inShop, nickname: p.nickname || 'Friend', groupId: p.groupId || null, tableId: p.tableId ?? null });
     renderOnlinePlayersList();
   });
 
@@ -1417,7 +1430,9 @@ if (socket) {
   socket.on('car-ride-started', ({ slotIndex }) => {
     if (!isDisconnectedFromGroup) beginCarRide(slotIndex);
   });
-  socket.on('seat-updated', ({ seatId, occupied }) => {
+  socket.on('seat-updated', ({ seatId, occupied, tableId, playerId }) => {
+    const remote = remotePlayers.get(playerId);
+    if (remote && tableId !== undefined) remote.tableId = tableId;
     if (world.seats[seatId]) {
       world.seats[seatId].occupied = occupied;
       if (occupied) {
@@ -1452,12 +1467,13 @@ if (socket) {
     }
   });
   socket.on('order-cooking', (d) => {
-    openMenuBtn.classList.add('hidden');
+    if (d.tableId === currentTableId) openMenuBtn.classList.add('hidden');
     onOrderCooking(d);
   });
   socket.on('food-served', (d) => onFoodServed(d));
-  socket.on('chest-piece-won', (d) => onChestPieceWon(d));
-  socket.on('paying-status', ({ payingUserId: pId, payingUserName: pName }) => {
+  socket.on('chest-piece-won', (d) => { if (d.tableId === currentTableId) onChestPieceWon(d); });
+  socket.on('paying-status', ({ tableId, payingUserId: pId, payingUserName: pName }) => {
+    if (tableId !== currentTableId) return;
     payingUserId = pId;
     payingUserName = pName;
     if (pId && pId !== socket.id) {
@@ -1471,8 +1487,8 @@ if (socket) {
     paymentModal.classList.add('hidden');
     showStatus(`💳 ${pName} is already paying, please wait...`, 3000);
   });
-  socket.on('group-penalty', ({ penalty }) => {
-    if (unpaidBill > 0) {
+  socket.on('group-penalty', ({ tableId, penalty }) => {
+    if (tableId === currentTableId && unpaidBill > 0) {
       balance = Math.max(0, balance - penalty);
       updateBalanceUI();
       saveHistoryEntry(penalty, 'penalty_2x');
@@ -1480,12 +1496,13 @@ if (socket) {
       tableOrderStatus = 'paid';
       playAlarmSiren();
       alarmOverlay.classList.remove('hidden');
-      showStatus(`🚨 ALARM! Last person left without paying — 2x Penalty ₹${penalty} deducted!`, 4500);
+      showStatus(`🚨 ALARM! Left without paying — 2x Penalty ₹${penalty} deducted!`, 4500);
       setTimeout(() => alarmOverlay.classList.add('hidden'), 1800);
     }
   });
   socket.on('bill-paid', (d) => onBillPaid(d));
   socket.on('table-paid', ({ tableId, bill, payerName }) => {
+    if (tableId !== currentTableId) return;
     unpaidBill = 0;
     payingUserId = null;
     payingUserName = null;
