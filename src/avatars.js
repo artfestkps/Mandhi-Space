@@ -1,3 +1,4 @@
+import { fabric, detail } from './tailoring.js';
 import * as THREE from 'three';
 
 export const SKIN_TONES = [0xf5cba7, 0xe0ac69, 0xc68642, 0x8d5524, 0x5c3818];
@@ -29,9 +30,9 @@ const OUTFIT_COLORS = {
   suit: { top: 0x2c3e50, bottom: 0x1a252f },
   jersey: { top: 0xe74c3c, bottom: 0x2c3e50 },
   trousers: { top: 0x0984e3, bottom: 0x2d3436 },
-  casual: { top: 0xf5f6fa, bottom: 0x2980b9 },
+  casual: { top: 0xd5c6ae, bottom: 0x30485b },
   pardha: { top: 0x2c2c34, bottom: 0x1e1e24 },
-  kurti: { top: 0x8e44ad, bottom: 0xf5f6fa }
+  kurti: { top: 0x146d70, bottom: 0xe8d5b1 }
 };
 
 export function createAvatar({
@@ -53,37 +54,18 @@ export function createAvatar({
   headGroup.position.y = 1.56;
 
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 24), skinMat);
-  head.scale.set(0.92, 1.08, 0.94);
+  head.scale.set(.84, 1.14, .83);
   head.castShadow = true;
   headGroup.add(head);
 
-  // Eyes, Eyebrows, Nose, Mouth
-  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  [-0.06, 0.06].forEach((ex) => {
-    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 10), whiteMat);
-    eyeW.position.set(ex, 0.02, 0.155);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), pupilMat);
-    pupil.position.set(ex, 0.02, 0.174);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.01, 0.01), pupilMat);
-    brow.position.set(ex, 0.055, 0.165);
-    headGroup.add(eyeW, pupil, brow);
-  });
-
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 8), skinMat);
-  nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, -0.01, 0.178);
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.012, 0.01), new THREE.MeshBasicMaterial({ color: 0x993333 }));
-  mouth.position.set(0, -0.065, 0.165);
-  headGroup.add(nose, mouth);
-
+  // Facial features are assembled by the tailoring module.
   // Hair (never blocks face)
   const hairMat = new THREE.MeshStandardMaterial({ color: 0x241711, roughness: 0.8 });
   const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.19, 20, 20, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    new THREE.SphereGeometry(0.165, 20, 20, 0, Math.PI * 2, 0, Math.PI * 0.52),
     hairMat
   );
-  hair.position.set(0, 0.03, -0.01);
+  hair.position.set(0, 0.065, -0.018);
   if (hairStyle === 'curly') hair.scale.set(1.08, 1.12, 1.08);
   if (hairStyle === 'side') hair.rotation.z = 0.14;
   headGroup.add(hair);
@@ -102,8 +84,8 @@ export function createAvatar({
   }
 
   if (gender === 'female') {
-    const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.28, 14), hairMat);
-    backHair.position.set(0, -0.08, -0.08);
+    const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.49, 24), hairMat);
+    backHair.position.set(0, -0.13, -0.095);
     headGroup.add(backHair);
   }
 
@@ -123,9 +105,9 @@ export function createAvatar({
   group.add(neck);
 
   // Smooth Rounded Torso (Cylinder instead of Box)
-  const torsoMat = new THREE.MeshStandardMaterial({ color: colors.top, roughness: 0.65 });
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.56, 18), torsoMat);
-  torso.scale.set(1.15, 1, 0.72);
+  const torsoMat = fabric(colors.top);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.15, 0.56, 32), torsoMat);
+  torso.scale.set(gender === 'female' ? .95 : 1.13, 1, .68);
   torso.position.y = 1.03;
   torso.castShadow = true;
   group.add(torso);
@@ -140,7 +122,7 @@ export function createAvatar({
   }
 
   // Smooth Capsule Arms
-  const armGeo = new THREE.CapsuleGeometry(0.052, 0.4, 8, 12);
+  const armGeo = new THREE.CapsuleGeometry(0.057, 0.4, 8, 12);
   armGeo.translate(0, -0.22, 0);
   const leftArm = new THREE.Mesh(armGeo, torsoMat);
   leftArm.position.set(-0.25, 1.25, 0);
@@ -149,7 +131,7 @@ export function createAvatar({
   group.add(leftArm, rightArm);
 
   // Smooth Capsule Legs / Dhoti / Abaya
-  const legMat = new THREE.MeshStandardMaterial({ color: colors.bottom, roughness: 0.7 });
+  const legMat = fabric(colors.bottom);
   let leftLeg, rightLeg;
   if (outfit === 'usthad' || outfit === 'pardha') {
     const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.23, 0.74, 18), legMat);
@@ -179,6 +161,7 @@ export function createAvatar({
     shoe.scale.set(.92,.77,1.52);
     leg.add(shoe);
   }
+  detail(group, headGroup, torsoMat, leftArm, rightArm, outfit, gender==='female',skinMat,hairMat);
   if (nickname) {
     const canvas = document.createElement('canvas');
     canvas.width = 256;

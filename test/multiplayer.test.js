@@ -70,6 +70,7 @@ test('city groups, voice signaling, and table penalties stay isolated', { timeou
     client.emit('try-enter-shop');
     await entered;
   }
+  a.emit('player-move', { inShop: false });
   a.emit('seat-update', { seatId: 0, occupied: true, tableId: 0 });
   b.emit('seat-update', { seatId: 5, occupied: true, tableId: 1 });
   c.emit('seat-update', { seatId: 1, occupied: true, tableId: 0 });
@@ -81,7 +82,7 @@ test('city groups, voice signaling, and table penalties stay isolated', { timeou
   let unrelatedPenalty = false;
   b.on('group-penalty', () => { unrelatedPenalty = true; });
   const penalty = once(a, 'group-penalty');
-  a.emit('player-move', { inShop: false });
+  a.emit('exit-shop');
   const [result] = await penalty;
   assert.equal(result.tableId, 0);
   assert.equal(result.penalty, 400);

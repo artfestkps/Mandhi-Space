@@ -484,17 +484,19 @@ io.on('connection', (socket) => {
     for (const field of ['x', 'y', 'z', 'rotY']) {
       if (Number.isFinite(data?.[field])) movement[field] = data[field];
     }
-    if (p.inShop && data?.inShop === false) {
-      releaseSeat();
-      movement.inShop = false;
-      const t = bills.get(account);
-      if (t?.busy) t.exited ||= account;
-      else if (t) settle(t, account, 'penalty_2x');
-    }
     Object.assign(p, movement);
     socket.to(currentRoom).emit('player-moved', { id: socket.id, ...movement });
   });
 
+  onGame('exit-shop', () => {
+    if (!me()?.inShop) return;
+    releaseSeat();
+    me().inShop = false;
+    socket.to(currentRoom).emit('player-moved', { id: socket.id, inShop:false });
+    const t = bills.get(account);
+    if (t?.busy) t.exited ||= account;
+    else if(t) settle(t,account,'penalty_2x');
+  });
   onGame('start-car-ride', () => {
     if (!currentRoom || !rooms.has(currentRoom)) return;
     const roomPlayers = rooms.get(currentRoom);
@@ -514,7 +516,7 @@ io.on('connection', (socket) => {
 
   onGame('seat-update', ({ seatId, occupied } = {}) => {
     const p = me();
-    if (!p?.inShop) return;
+    if (!p?.inShop) return socket.emit('seat-rejected', { seatId });
     if (!occupied) return releaseSeat();
     if (!Number.isInteger(seatId)) return;
     const tableId = Math.floor(seatId / 5);
@@ -528,6 +530,7 @@ io.on('connection', (socket) => {
     }
     if (t) roomTables.set(key, t);
     Object.assign(p, { seatId, tableId, isSeated: true });
+    socket.emit('seat-confirmed', { seatId, tableId });
     socket.to(currentRoom).emit('seat-updated', { seatId, occupied, tableId, playerId: socket.id });
     if (t && !t.eaten && t.ready <= Date.now()) socket.emit('food-served', { tableId, totalBill: t.totalBill, count: t.winner ? 1 : t.ids.length });
   });
@@ -537,9 +540,10 @@ io.on('connection', (socket) => {
     const player = me();
     if (!Number.isInteger(tableId)) return;
     const key = currentRoom + ':' + tableId;
-    if (!player?.isSeated || player.tableId !== tableId || roomTables.has(key) ||
-        (player.groupId && [...players.values()].find(p => p.groupId === player.groupId) !== player))
-      return fail('Only the leader at an available table can order.');
+    if (!player?.isSeated || player.tableId !== tableId) return fail('Please stand and sit again to confirm your seat.');
+    if (roomTables.has(key)) return fail('This table already has an order. Please settle its bill first.');
+    if (player.groupId && [...players.values()].find(p => p.groupId === player.groupId) !== player)
+      return fail('Ask your friend-circle leader to order, or leave the circle to dine alone.');
     const diners = [...players.values()].filter(p => p.isSeated && p.tableId === tableId &&
       (p === player || player.groupId && p.groupId === player.groupId));
     const ids = diners.map(p => identify(io.sockets.sockets.get(p.id)?.data.token));

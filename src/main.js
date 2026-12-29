@@ -459,8 +459,6 @@ placeOrderBtn.onclick = () => {
     return;
   }
   const items = [...cart];
-  cart = [];
-  updateCartUI();
   menuModal.classList.add('hidden');
   openMenuBtn.classList.add('hidden');
   sendWaiterHome();
@@ -1303,6 +1301,9 @@ if (socket) {
     if (isSeated && !unpaidBill && isLeader) openMenuBtn.classList.remove('hidden');
     showStatus(message, 5000);
   });
+  socket.on('seat-confirmed', ({seatId,tableId}) => {
+    if(currentSeatId === seatId) currentTableId = tableId;
+  });
   socket.on('seat-rejected', ({ seatId }) => {
     if (currentSeatId !== seatId) return;
     currentTableId = savedTable;
@@ -1474,6 +1475,8 @@ if (socket) {
     }
   });
   socket.on('order-cooking', (d) => {
+    cart = [];
+    updateCartUI();
     currentTableId = d.tableId;
     lastTableDinerCount = d.count;
     if (d.tableId === currentTableId) openMenuBtn.classList.add('hidden');
@@ -1953,6 +1956,7 @@ function enterEmaaratShop() {
 }
 
 function exitShopToOutside() {
+  socket?.emit('exit-shop');
   if (socket && payingUserId === socket.id) {
     socket.emit('cancel-paying', { tableId: currentTableId ?? 0 });
   }
