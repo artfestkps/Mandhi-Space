@@ -19,21 +19,16 @@ export function detail(group,head,torso,leftArm,rightArm,outfit,female,skin,hair
   function mesh(parent,geo,mat,pos,scale,rot=0){
     const m=new T.Mesh(geo,mat);m.position.set(...pos);m.scale.set(...scale);m.rotation.z=rot;m.castShadow=true;parent.add(m);return m;
   }
-  // Upper eyelids, iris highlights, cheekbones, nose bridge and lips.
+  // Eyes sit inside the sculpted sockets; surrounding forms are part of the head mesh.
   for(const side of [-1,1]){
-    mesh(head,sphere,skin,[side*.055,.03,.139],[.042,.027,.022]);
-    mesh(head,sphere,white,[side*.055,.022,.157],[.028,.012,.009]);
-    mesh(head,sphere,iris,[side*.055,.022,.165],[.011,.011,.005]);
-    mesh(head,sphere,white,[side*.052,.026,.17],[.003,.003,.002]);
-    mesh(head,sphere,hair,[side*.055,.055,.145],[.037,.006,.008],side*-.08);
-    mesh(head,sphere,skin,[side*.076,-.03,.113],[.046,.042,.031]);
+    mesh(head,sphere,white,[side*.055,.026,.127],[.026,.009,.007]);
+    mesh(head,sphere,iris,[side*.055,.026,.134],[.009,.009,.003]);
+    mesh(head,sphere,white,[side*.052,.029,.138],[.0025,.0025,.001]);
+    mesh(head,sphere,hair,[side*.055,.055,.142],[.032,.004,.004],side*-.08);
     if(female) mesh(head,sphere,metal,[side*.157,-.045,.01],[.012,.024,.012]);
   }
-  mesh(head,sphere,skin,[0,.004,.151],[.019,.048,.022]);
-  mesh(head,sphere,skin,[0,-.025,.17],[.024,.017,.022]);
-  const lip=new T.MeshStandardMaterial({color:skin.color.clone().multiplyScalar(.62),roughness:.5});
-  mesh(head,sphere,lip,[0,-.071,.137],[.033,.007,.011]);
-  mesh(head,sphere,skin,[0,-.112,.102],[.051,.026,.035]);
+  const lip=new T.MeshStandardMaterial({color:skin.color.clone().multiplyScalar(.68),roughness:.65});
+  mesh(head,sphere,lip,[0,-.071,.144],[.027,.004,.003]);
   const jacket=fabric(outfit==='suit'?0x293440:outfit==='jersey'?0x193e55:0xe5d6be);
   const cuff=outfit==='suit'?fabric(0xe5dfcc):torso;
   for(const side of [-1,1]){

@@ -1,3 +1,4 @@
+import { faceGeometry, skinMaterial } from './face.js';
 import { fabric, detail } from './tailoring.js';
 import * as THREE from 'three';
 
@@ -44,7 +45,7 @@ export function createAvatar({
   isWaiter = false
 }) {
   const group = new THREE.Group();
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.55 });
+  const skinMat = skinMaterial(skinTone);
 
   let colors = OUTFIT_COLORS[outfit] || OUTFIT_COLORS.casual;
   if (isWaiter) colors = { top: 0xc0392b, bottom: 0x2c3e50 };
@@ -53,8 +54,7 @@ export function createAvatar({
   const headGroup = new THREE.Group();
   headGroup.position.y = 1.56;
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 24), skinMat);
-  head.scale.set(.84, 1.14, .83);
+  const head = new THREE.Mesh(faceGeometry(), skinMat);
   head.castShadow = true;
   headGroup.add(head);
 
