@@ -5,18 +5,6 @@ import { createAvatar, OUTFIT_OPTIONS, SKIN_TONES, HAIR_STYLES } from './avatars
 import { buildCherpulasseryWorld, createMandiVessel, createIndividualPlate } from './world.js';
 import { CITIES } from './menuData.js';
 
-// A separate district keeps the existing restaurant multiplayer rooms intact.
-for (const parent of [document.getElementById('city-select-screen')?.querySelector('.where-card'), document.getElementById('city-modal')?.querySelector('.where-card')]) {
-  if (!parent) continue;
-  const link = document.createElement('a');
-  link.href = '/shops'; link.className = 'primary-btn'; link.textContent = 'Mandhi Space — Player shops';
-  link.style.cssText = 'display:block;text-align:center;margin:12px 0;padding:12px'; parent.append(link);
-}
-const shopLink = document.createElement('a');
-shopLink.href = '/shops'; shopLink.textContent = '🏪 Player shops';
-shopLink.style.cssText = 'position:fixed;left:12px;top:60px;z-index:30;background:#153e30;color:#ffe3a0;padding:8px 12px;border-radius:20px;font:600 13px sans-serif;text-decoration:none';
-document.body.append(shopLink);
-
 // --- Active City & Invite State ---
 const urlParams = new URLSearchParams(window.location.search);
 const inviteRoomParam = urlParams.get('room');

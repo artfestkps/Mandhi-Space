@@ -4,16 +4,13 @@
   "description": "Virtual Mandi Eating — Malabar Social 3D Multiplayer Game",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test",
-    "test:shops-browser": "node scripts/check-shops-browser.cjs"
+    "start": "node server.js"
   },
   "dependencies": {
     "express": "^4.19.2",
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
-    "playwright-core": "^1.66.1",
     "socket.io-client": "^4.8.4"
   }
 }
