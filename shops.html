@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Mandhi Space — Your shop world</title>
+  <link rel="stylesheet" href="/src/shops.css">
+  <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+  <canvas id="world" aria-label="Mandhi Space shop district"></canvas>
+  <header><a href="/">← Main game</a><strong>MANDHI SPACE</strong><span id="balance">Your shop world</span></header>
+  <main id="panel">
+    <h1>Made by friends.<br>Served with love.</h1>
+    <p>Explore player-owned Mandhi shops. Every meal supports its owner with virtual coins.</p>
+    <div id="account"></div>
+    <div id="actions" hidden><button id="own">Open my shop</button><label>District <select id="district"></select></label><button id="refresh">Refresh shops</button></div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="directory"></div>
+    <p class="hint">Drag the scene to look around. Scroll to zoom. Choose a shop to enter.</p>
+  </main>
+  <div id="detail" hidden></div>
+  <nav id="inside-tools" hidden style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:3;display:flex;gap:12px"><button id="inside-menu">Menu</button><button id="inside-leave">Leave shop</button></nav>
+  <script type="module" src="/src/shops.js"></script>
+</body>
+</html>

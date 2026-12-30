@@ -53,9 +53,17 @@ async function createUser(id, user) {
   }
   accountCreations.add(id);
   try {
-    if (accountStore.configured()) await accountStore.create(id, user);
-    else await saveUser(id, user);
-    users[id] = user;
+    const op = writes.then(async () => {
+      if (reloadBeforeWrite) { await loadUsers(); reloadBeforeWrite = false; }
+      if (users[id]) throw Error('Account already exists');
+      if (accountStore.configured()) {
+        try { await accountStore.create(id, user); }
+        catch (error) { reloadBeforeWrite = true; throw error; }
+      } else await saveUser(id, user);
+      users[id] = user;
+    });
+    writes = op.catch(() => {});
+    await op;
   } finally {
     accountCreations.delete(id);
   }
@@ -63,15 +71,24 @@ async function createUser(id, user) {
 
 // Single game instance. Serialize changes so a friend update cannot overwrite a payment.
 let writes = Promise.resolve();
+let reloadBeforeWrite = false;
 function change(ids, mutate) {
   const op = writes.then(async () => {
+    // A timed-out HTTP write may have committed. Reconcile before any later write.
+    if (reloadBeforeWrite) {
+      await loadUsers();
+      reloadBeforeWrite = false;
+    }
     const records = Object.create(null);
-    for (const id of new Set(ids)) {
+    for (const id of new Set(typeof ids === 'function' ? ids() : ids)) {
       if (!users[id]) throw Error('Missing account');
       records[id] = structuredClone(users[id]);
     }
     mutate(records);
-    if (accountStore.configured()) await accountStore.saveBatch(records);
+    if (accountStore.configured()) {
+      try { await accountStore.saveBatch(records); }
+      catch (error) { reloadBeforeWrite = true; throw error; }
+    }
     else {
       fs.writeFileSync(USERS_FILE + '.tmp', JSON.stringify({ ...users, ...records }));
       fs.renameSync(USERS_FILE + '.tmp', USERS_FILE);
@@ -204,6 +221,10 @@ function updateGroupLeaders(roomId) {
 
 const bills = new Map(); // account -> shared order, independent of socket/seat changes
 const active = new Map();
+require('./shops-api').mountShops(app, {
+  users: () => users, identify, change,
+  notify: id => active.get(id)?.emit('account-sync', sanitizeUser(users[id]))
+});
 function sendBill(t, name, payload) {
   for (const id of t.ids) active.get(id)?.emit(name, { tableId: t.tableId, ...payload });
 }
@@ -692,7 +713,7 @@ Promise.all([loadUsers(), menuModule]).then(([, menu]) => {
   }
   if (!accountStore.configured()) console.warn('Using local account storage; data may be lost on redeployment.');
   server.listen(PORT, () => {
-    console.log(`Virtual Mandi multiplayer server running on http://localhost:${PORT}`);
+    console.log(`Virtual Mandi multiplayer server running on http://localhost:${server.address().port}`);
   });
 }).catch((err) => {
   console.error('Unable to start account storage:', err.message);

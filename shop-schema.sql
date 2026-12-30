@@ -1,0 +1,8 @@
+-- No additional SQL migration is needed for player shops.
+-- Shop metadata, menus, claim ownership, purchase sequence and receipts are
+-- stored in the existing public.mandhi_accounts.account_data JSONB records.
+-- The server's shared write queue saves buyer and owner together in one
+-- PostgREST bulk statement, and reconciles uncertain writes before retrying.
+-- Do not install the earlier draft pay_player_shop_order RPC: it bypasses
+-- the running game's account cache and is not used by this implementation.
+-- This deployment requires ONE active game-server process; see SHOPS.md.
